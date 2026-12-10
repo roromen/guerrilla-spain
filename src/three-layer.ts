@@ -5,28 +5,88 @@ import type {
   Map as MapLibreMap,
 } from 'maplibre-gl';
 import * as THREE from 'three';
+import { BALANCE } from './data/balance';
+import type { Squad } from './sim/engine';
 
 /**
  * Capa personalizada de three.js sobre MapLibre (API MapLibre v6).
  *
- * Demuestra que three.js comparte camara y proyeccion con el mapa:
- * un marcador 3D (baliza) anclado a las coordenadas reales de Sentmenat.
- * En la Fase 1 es solo una prueba visible; en fases posteriores aqui
- * viviran soldados, vehiculos y props, con instancing y LOD.
+ * Una sola escena y un solo renderer comparten camara y proyeccion con el
+ * mapa: la baliza de inicio de la Fase 1 y, desde la Fase 2, las unidades
+ * de la guerrilla con LOD por zoom:
+ *   - zoom < 12:   icono con el numero de soldados de la escuadra.
+ *   - 12 - 15.5:   marcador de formacion (anillo + puntos de soldados).
+ *   - zoom >= 15.5: munecos 3D lowpoly reales, uno por soldado (si una
+ *     escuadra es de 5, se ven 5), con InstancedMesh para cuerpo y cabeza.
+ * La escuadra seleccionada lleva un anillo de seleccion pulsante.
+ * Las transiciones son por visibilidad de objetos (sin crear ni destruir
+ * geometrias), asi que no hay parpadeos.
  */
 
 const SENTMENAT: [number, number] = [2.137, 41.61];
 
-export function createBeaconLayer(): CustomLayerInterface {
+/** Desplazamientos de la formacion, en metros [adelante, lado]. */
+const FORMATION_OFFSETS: [number, number][] = [
+  [0, 0],
+  [2.5, 2],
+  [2.5, -2],
+  [-2.5, 2],
+  [-2.5, -2],
+];
+
+const MAX_SOLDIERS = 20;
+
+function makeIconTexture(label: string, color: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Sin contexto 2D para el icono de unidad');
+  ctx.beginPath();
+  ctx.arc(64, 64, 56, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#0d1117';
+  ctx.stroke();
+  ctx.fillStyle = '#0d1117';
+  ctx.font = 'bold 56px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 64, 68);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+interface SquadVisuals {
+  icon: THREE.Sprite;
+  formation: THREE.Group;
+  color: THREE.Color;
+}
+
+export function createWorldLayer(
+  getSquads: () => Squad[],
+  getSelectedId: () => string | null,
+): CustomLayerInterface {
   let map: MapLibreMap;
   let renderer: THREE.WebGLRenderer;
   let scene: THREE.Scene;
   let camera: THREE.Camera;
   let marker: THREE.Object3D;
   let ring: THREE.Mesh;
+  let bodies: THREE.InstancedMesh;
+  let heads: THREE.InstancedMesh;
+  let selectionRing: THREE.Mesh;
+  const visuals = new Map<string, SquadVisuals>();
+  const tmpMatrix = new THREE.Matrix4();
+  const tmpPos = new THREE.Vector3();
+  const tmpQuat = new THREE.Quaternion();
+  const tmpScale = new THREE.Vector3();
+  const tmpColor = new THREE.Color();
 
   return {
-    id: 'three-beacon',
+    id: 'three-world',
     type: 'custom',
     renderingMode: '3d',
 
@@ -42,16 +102,14 @@ export function createBeaconLayer(): CustomLayerInterface {
       });
       renderer.autoClear = false;
 
-      // Luz ambiental + direccional para que el marcador se vea en cualquier zoom.
       scene.add(new THREE.AmbientLight(0xffffff, 0.9));
       const sun = new THREE.DirectionalLight(0xffffff, 1.2);
       sun.position.set(100, 200, 100);
       scene.add(sun);
 
-      // Origen del modelo en coordenadas Mercator del mapa.
+      // --- Baliza de inicio (Fase 1) -------------------------------------
       const merc = MercatorCoordinate.fromLngLat(SENTMENAT, 0);
       const scale = merc.meterInMercatorCoordinateUnits();
-
       marker = new THREE.Group();
       marker.position.set(merc.x, merc.y, merc.z);
       marker.scale.set(scale, scale, scale);
@@ -69,49 +127,201 @@ export function createBeaconLayer(): CustomLayerInterface {
         opacity: 0.28,
         depthWrite: false,
       });
-
-      // Octaedro flotante a 30 m de altura: la "baliza" de inicio.
       const gem = new THREE.Mesh(new THREE.OctahedronGeometry(10, 0), orange);
       gem.position.set(0, 0, 30);
       marker.add(gem);
-
-      // Haz vertical de 90 m: visible desde lejos, como un faro tactico.
       // El cilindro de three.js tiene su eje en Y; en el espacio Mercator
       // la vertical es Z, asi que se gira 90 grados.
-      const beam = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 90, 12, 1, true), beamMat);
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.5, 2.5, 90, 12, 1, true),
+        beamMat,
+      );
       beam.rotation.x = Math.PI / 2;
       beam.position.set(0, 0, 45);
       marker.add(beam);
-
-      // Anillo en el suelo (radio 14 m) que pulsa. RingGeometry vive en el
-      // plano XY, que en el espacio Mercator es el plano del suelo.
       ring = new THREE.Mesh(
         new THREE.RingGeometry(11, 14, 48),
-        new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.8, side: THREE.DoubleSide }),
+        new THREE.MeshBasicMaterial({
+          color: 0xf59e0b,
+          transparent: true,
+          opacity: 0.8,
+          side: THREE.DoubleSide,
+        }),
       );
       ring.position.set(0, 0, 0.5);
       marker.add(ring);
-
       scene.add(marker);
+
+      // --- Soldados (InstancedMesh: un cuerpo y una cabeza por soldado) ---
+      const bodyGeo = new THREE.CapsuleGeometry(0.26, 0.95, 4, 10);
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+      bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, MAX_SOLDIERS);
+      bodies.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(bodies);
+      const headGeo = new THREE.SphereGeometry(0.21, 12, 10);
+      const headMat = new THREE.MeshStandardMaterial({ color: 0xd9a066 });
+      heads = new THREE.InstancedMesh(headGeo, headMat, MAX_SOLDIERS);
+      heads.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(heads);
+
+      // --- Anillo de seleccion (una sola malla, se mueve a la escuadra) ---
+      selectionRing = new THREE.Mesh(
+        new THREE.RingGeometry(11, 13.5, 48),
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.95,
+          side: THREE.DoubleSide,
+          depthTest: false,
+        }),
+      );
+      selectionRing.visible = false;
+      scene.add(selectionRing);
     },
 
     render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput) {
       const now = performance.now() / 1000;
-      // Rotacion del octaedro y pulso del anillo.
+      const squads = getSquads();
+      const selectedId = getSelectedId();
+      const zoom = map.getZoom();
+
+      // Animacion de la baliza.
       const gem = marker.children[0];
       gem.rotation.y = now * 0.8;
       gem.rotation.x = now * 0.3;
       const pulse = 1 + 0.12 * Math.sin(now * 2);
       ring.scale.set(pulse, pulse, 1);
 
-      // Matriz modelo-vista-proyeccion de MapLibre: convierte las
-      // coordenadas Mercator del mundo a espacio de clip.
+      // --- LOD por zoom ---------------------------------------------------
+      const showIcons = zoom < BALANCE.lod.iconMaxZoom;
+      const showSoldiers = zoom >= BALANCE.lod.soldiersMinZoom;
+      const showFormation = !showIcons && !showSoldiers;
+
+      let soldierIndex = 0;
+      for (const squad of squads) {
+        let vis = visuals.get(squad.id);
+        if (!vis) {
+          const color = new THREE.Color(squad.color);
+          const icon = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              map: makeIconTexture(String(squad.soldiers.length), squad.color),
+              depthTest: false,
+              transparent: true,
+            }),
+          );
+          scene.add(icon);
+
+          const formation = new THREE.Group();
+          const disc = new THREE.Mesh(
+            new THREE.CircleGeometry(8, 32),
+            new THREE.MeshBasicMaterial({
+              color,
+              transparent: true,
+              opacity: 0.25,
+              side: THREE.DoubleSide,
+              depthTest: false,
+            }),
+          );
+          disc.position.set(0, 0, 0.3);
+          formation.add(disc);
+          const ringMesh = new THREE.Mesh(
+            new THREE.RingGeometry(8, 10, 48),
+            new THREE.MeshBasicMaterial({
+              color,
+              transparent: true,
+              opacity: 0.9,
+              side: THREE.DoubleSide,
+              depthTest: false,
+            }),
+          );
+          ringMesh.position.set(0, 0, 0.4);
+          formation.add(ringMesh);
+          for (const [along, side] of FORMATION_OFFSETS.slice(0, squad.soldiers.length)) {
+            const dot = new THREE.Mesh(
+              new THREE.CircleGeometry(1.1, 16),
+              new THREE.MeshBasicMaterial({
+                color,
+                transparent: true,
+                opacity: 0.95,
+                side: THREE.DoubleSide,
+                depthTest: false,
+              }),
+            );
+            dot.position.set(side, along, 0.5);
+            formation.add(dot);
+          }
+          scene.add(formation);
+          vis = { icon, formation, color };
+          visuals.set(squad.id, vis);
+        }
+
+        const merc = MercatorCoordinate.fromLngLat(squad.pos, 0);
+        const scale = merc.meterInMercatorCoordinateUnits();
+
+        // Icono (lejos): flotando a 35 m sobre la escuadra.
+        vis.icon.visible = showIcons;
+        if (showIcons) {
+          vis.icon.position.set(merc.x, merc.y, 35 * scale);
+          vis.icon.scale.set(70 * scale, 70 * scale, 1);
+        }
+
+        // Marcador de formacion (medio).
+        vis.formation.visible = showFormation;
+        if (showFormation) {
+          vis.formation.position.set(merc.x, merc.y, merc.z);
+          vis.formation.scale.set(scale, scale, scale);
+        }
+
+        // Munecos 3D (cerca): un soldado por instancia, en formacion
+        // orientada segun el rumbo de la escuadra.
+        const forwardX = Math.sin(squad.heading);
+        const forwardY = Math.cos(squad.heading);
+        const rightX = Math.cos(squad.heading);
+        const rightY = -Math.sin(squad.heading);
+        for (let i = 0; i < squad.soldiers.length; i++) {
+          const [along, side] = FORMATION_OFFSETS[i % FORMATION_OFFSETS.length];
+          const dx = (forwardX * along + rightX * side) * scale;
+          const dy = (forwardY * along + rightY * side) * scale;
+          tmpColor.set(squad.color).multiplyScalar(0.55);
+          if (showSoldiers) {
+            tmpPos.set(merc.x + dx, merc.y + dy, 0.75 * scale);
+            tmpQuat.identity();
+            tmpScale.set(scale, scale, scale);
+            tmpMatrix.compose(tmpPos, tmpQuat, tmpScale);
+            bodies.setMatrixAt(soldierIndex, tmpMatrix);
+            bodies.setColorAt(soldierIndex, tmpColor);
+            tmpPos.set(merc.x + dx, merc.y + dy, 1.6 * scale);
+            tmpMatrix.compose(tmpPos, tmpQuat, tmpScale);
+            heads.setMatrixAt(soldierIndex, tmpMatrix);
+          }
+          soldierIndex++;
+        }
+      }
+      bodies.count = showSoldiers ? soldierIndex : 0;
+      heads.count = showSoldiers ? soldierIndex : 0;
+      bodies.instanceMatrix.needsUpdate = true;
+      heads.instanceMatrix.needsUpdate = true;
+      if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
+
+      // Anillo de seleccion sobre la escuadra seleccionada.
+      const selected = squads.find((s) => s.id === selectedId);
+      if (selected) {
+        const merc = MercatorCoordinate.fromLngLat(selected.pos, 0);
+        const scale = merc.meterInMercatorCoordinateUnits();
+        selectionRing.visible = true;
+        selectionRing.position.set(merc.x, merc.y, 0.6 * scale);
+        const selPulse = 1 + 0.06 * Math.sin(now * 3);
+        selectionRing.scale.set(scale * selPulse, scale * selPulse, 1);
+      } else {
+        selectionRing.visible = false;
+      }
+
       camera.projectionMatrix = new THREE.Matrix4().fromArray(
         options.modelViewProjectionMatrix as unknown as number[],
       );
       renderer.resetState();
       renderer.render(scene, camera);
-      // MapLibre necesita que se le avise para repintar la capa animada.
+      // La baliza y las unidades se mueven: avisar a MapLibre para repintar.
       map.triggerRepaint();
     },
 

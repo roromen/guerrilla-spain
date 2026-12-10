@@ -45,6 +45,30 @@ body { display: flex; flex-direction: column; }
   white-space: nowrap;
 }
 
+.clock {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  font-weight: 700;
+  color: #e6edf3;
+  white-space: nowrap;
+}
+
+.speed-controls { display: flex; gap: 4px; }
+.speed-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  background: #161b22;
+  color: #e6edf3;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
+.speed-btn.active { background: #f59e0b; border-color: #f59e0b; color: #0d1117; }
+.speed-btn:active { background: #30363d; }
+
 #btn-center {
   min-height: 36px;
   padding: 6px 12px;
@@ -76,7 +100,63 @@ body { display: flex; flex-direction: column; }
 #map-status.is-ok { color: #7ee787; }
 #map-status.is-error { color: #ff7b72; }
 
+#unit-panel {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 52px;
+  z-index: 20;
+  max-width: 420px;
+  margin-left: auto;
+  background: rgba(13, 17, 23, 0.95);
+  border: 1px solid #30363d;
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+#unit-panel[hidden] { display: none; }
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 15px;
+}
+#panel-close {
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  background: transparent;
+  color: #e6edf3;
+  cursor: pointer;
+}
+.panel-body { margin-top: 6px; font-size: 13px; line-height: 1.5; color: #c9d1d9; }
+.panel-route {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #f59e0b;
+}
+.panel-route .approx { color: #ff7b72; }
+.panel-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.panel-actions button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  background: #161b22;
+  color: #e6edf3;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+}
+.panel-actions button:disabled { opacity: 0.4; cursor: default; }
+#btn-confirm { background: #f59e0b; border-color: #f59e0b; color: #0d1117; }
+#btn-waypoint[aria-pressed="true"] { background: #f59e0b; border-color: #f59e0b; color: #0d1117; }
+.panel-hint { margin-top: 8px; font-size: 12px; line-height: 1.4; color: #9da7b3; }
+
 @media (max-width: 640px) {
   .brand-name { font-size: 14px; }
   .readout { display: none; }
+  #unit-panel { bottom: 46px; }
 }

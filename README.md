@@ -1,15 +1,71 @@
-# GUERRILLA SPAIN — Fase 1: Mapa
+# GUERRILLA SPAIN — Fase 2: Unidades y movimiento
 
 Juego táctico de guerrilla en tiempo real sobre el mapa real de España.
 Empieza débil en Sentmenat, Barcelona. Ambientación ficticia: el enemigo se
 llama de forma configurable ("Fuerzas del Estado" y "Policía"), sin personas
 reales ni eventos reales actuales.
 
-**Esta es solo la Fase 1.** Incluye el mapa, los edificios extruidos y una
-prueba visible de integración three.js. No hay unidades, combate, economía,
-niebla de guerra ni guardado de partida todavía: eso llega en las fases 2-10.
+**Esta es la Fase 2.** Sobre el mapa de la Fase 1 (ya confirmado por el
+usuario), añade unidades 3D, tiempo de juego y movimiento por carreteras
+reales. No hay combate, economía, niebla de guerra ni guardado de partida
+todavía: eso llega en las fases 3-10.
 
-## Qué incluye la Fase 1
+## Qué incluye la Fase 2
+
+- **Simulación separada del render, con tick fijo** (`src/sim/engine.ts`):
+  la simulación avanza en pasos fijos de 0,5 s de juego, da igual el
+  multiplicador de tiempo o los fps. El render solo lee el estado.
+- **Tiempo de juego** (`src/sim/time.ts`): pausa activa (se pueden dar
+  órdenes en pausa) y multiplicadores ⏸ ×1 ×2 ×5 ×10 ×30 ×60, con botones
+  grandes en la barra superior (PC y móvil). La barra muestra el día y la
+  hora de juego.
+- **Fórmula del tiempo:** a ×1, un día de juego (24 h) dura 5 h reales,
+  es decir **4,8 s de juego por cada segundo real**. Fórmula general:
+  `sJuegoPorSReal = 4,8 × multiplicador`. Un viaje de 1 h de juego son
+  12,5 min reales a ×1, 75 s a ×10 y 12,5 s a ×60.
+- **Unidades iniciales:** Escuadra Alfa (naranja) y Escuadra Bravo
+  (turquesa), 5 soldados cada una, en Sentmenat. Cada soldado es simple:
+  nombre y rol (de momento todos fusileros).
+- **LOD 3D con three.js** (`src/three-layer.ts`): zoom < 12 → icono con el
+  número de soldados; zoom 12–15,5 → marcador de formación (anillo +
+  puntos); zoom ≥ 15,5 → muñecos 3D lowpoly reales, uno por soldado (si
+  una escuadra es de 5, se ven 5), con InstancedMesh para cuerpo y cabeza.
+  La baliza 3D de la Fase 1 sigue en su sitio. Transiciones por
+  visibilidad, sin crear ni destruir geometrías (sin parpadeos).
+- **Selección y órdenes:** toca o haz clic en una escuadra para
+  seleccionarla (anillo de selección pulsante + panel inferior con nombre,
+  soldados, estado y ETA). Toca el mapa para marcar el destino: se dibuja
+  la ruta (discontinua) con distancia y ETA **antes de confirmar**, y el
+  botón "Confirmar ruta" pone la escuadra en marcha. Clic derecho en PC
+  ordena mover directamente. "Cancelar ruta" detiene la escuadra donde
+  está. La ruta activa se dibuja en el mapa en el color de la escuadra.
+- **Waypoints (cadena de órdenes):** con Shift + clic en PC, o con el
+  botón "＋ Waypoint" en el móvil, cada toque añade un punto intermedio;
+  la ruta y el ETA total se recalculan para toda la cadena.
+- **Movimiento por carreteras reales:** cada tramo se calcula con OSRM
+  público (`router.project-osrm.org`, perfil a pie, sin clave) y la
+  unidad viaja por la polilínea a 5 km/h de juego. Si OSRM falla o no
+  responde en 8 s, ese tramo usa el **plan B local**: línea recta, campo
+  a través, a 3 km/h, y el panel lo marca siempre como **"ruta
+  aproximada"** (nunca se hace pasar una recta por una ruta real).
+- **Balance en un solo archivo** (`src/data/balance.ts`): velocidades,
+  tamaños de escuadra, escala de tiempo, LOD y límites de OSRM. Sin
+  números escondidos en el código.
+- **Test headless de la simulación** (`tests/simulate-phase2.ts`):
+  29 checks (reloj, geometría, movimiento, cadenas de tramos,
+  determinismo del tick fijo, cancelar ruta y OSRM en vivo).
+
+## Cómo se juega (Fase 2)
+
+1. Toca la Escuadra Alfa o Bravo en el mapa (o acércate y toca un
+   muñeco). Se abre el panel inferior.
+2. Toca un punto del mapa: aparece la ruta pendiente con distancia, ETA
+   y origen (OSRM o aproximada).
+3. Pulsa "Confirmar ruta" (o clic derecho en PC para ordenar directo).
+4. La escuadra camina por la ruta. Cambia la velocidad (×10, ×30…)
+   para verla avanzar rápido. En pausa puedes dar órdenes igualmente.
+5. Con Shift + clic (PC) o el botón "＋ Waypoint" (móvil), añade puntos
+   intermedios antes de confirmar.
 
 - Vite + TypeScript, un solo código para PC y móvil.
 - Mapa de toda España con MapLibre GL JS y datos de OpenStreetMap, cargado
@@ -88,6 +144,9 @@ npm install
 npm run dev      # servidor de desarrollo en http://localhost:5173
 npm run build    # compila TypeScript y genera dist/
 npm run preview  # sirve dist/ en http://localhost:4173
+# Test headless de la simulación de la Fase 2 (29 checks):
+./node_modules/.bin/esbuild tests/simulate-phase2.ts --bundle --platform=node --format=esm --outfile=/tmp/gs-phase2-test.mjs
+node /tmp/gs-phase2-test.mjs
 ```
 
 ## Desplegar en GitHub Pages
@@ -111,8 +170,6 @@ solo `maplibre-gl`, `three` y las herramientas de build (`vite`,
 
 ## Qué falta (fases siguientes)
 
-- Fase 2: unidades 3D con LOD, selección y movimiento por carreteras reales
-  con ETA, tiempo de juego y multiplicadores.
 - Fase 3: organización militar (jerarquía, roles, rangos, vehículos).
 - Fase 4: identidad (nombre y editor de bandera) y construcción de props.
 - Fase 5: economía de suministros, almacenes y reclutamiento.
@@ -125,6 +182,10 @@ solo `maplibre-gl`, `three` y las herramientas de build (`vite`,
 
 ## Riesgos y limitaciones conocidas
 
+- **OSRM público:** servicio gratuito de uso justo, sin clave. Si limita
+  o cae, el juego sigue funcionando con el plan B (línea recta, campo a
+  través, 3 km/h), marcado como aproximado en la UI. El grafo local de
+  OSM previsto en el plan sigue pendiente para fases posteriores.
 - **Alturas de edificios en OSM:** la mayoría de edificios de pueblos como
   Sentmenat no tienen `height` ni `building:levels` en OSM. La huella es
   real, pero la altura se estima (7 m por defecto). No es un error del
@@ -140,6 +201,10 @@ solo `maplibre-gl`, `three` y las herramientas de build (`vite`,
 - **Sin conexión:** el service worker cachea solo el app shell. Sin red,
   la app abre pero el mapa queda sin teselas.
 - **No verificado en móvil real:** la build se ha servido y comprobado en
-  este entorno (HTTP 200, sintaxis JS válida, URLs reales), pero la carga
-  real de teselas, el render WebGL y la instalación PWA en iPhone/Android
-  quedan pendientes de prueba en dispositivo real.
+  este entorno (HTTP 200, sintaxis JS válida, URLs reales, simulación
+  con 29 checks y OSRM en vivo), pero el render 3D real de las unidades,
+  los gestos táctiles, la selección por toque y la instalación PWA en
+  iPhone/Android quedan pendientes de prueba en dispositivo real.
+- **Sin guardado todavía:** al recargar la página, las escuadras vuelven
+  a su posición inicial en Sentmenat y el reloj a Día 1, 08:00. El
+  guardado llega en la Fase 10.
