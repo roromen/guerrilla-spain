@@ -4,31 +4,56 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#0d1117" />
-    <meta name="description" content="GUERRILLA SPAIN - juego tactico de guerrilla sobre el mapa real de Espana. Fase 1: mapa." />
+    <meta name="description" content="GUERRILLA SPAIN - juego tactico de guerrilla sobre el mapa real de Espana. Fase 2: unidades y movimiento." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon-192.svg" />
     <link rel="apple-touch-icon" href="./icon-192.svg" />
-    <title>GUERRILLA SPAIN — Fase 1: Mapa</title>
-    <script type="module" crossorigin src="./assets/index-TdWf8bLj.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-CriJ60n2.css">
+    <title>GUERRILLA SPAIN — Fase 2: Unidades</title>
+    <script type="module" crossorigin src="./assets/index-DsJjGwVZ.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-B7bdvwYg.css">
   </head>
   <body>
     <header id="topbar">
       <div class="brand">
         <span class="brand-mark">◆</span>
         <span class="brand-name">GUERRILLA SPAIN</span>
-        <span class="phase-badge">Fase 1 · Mapa</span>
+        <span class="phase-badge">Fase 2 · Unidades</span>
+      </div>
+      <div class="clock" id="game-clock" aria-live="polite">Día 1 · 08:00</div>
+      <div class="speed-controls" role="group" aria-label="Velocidad del tiempo">
+        <button type="button" class="speed-btn" data-speed="0" title="Pausa (se pueden dar órdenes en pausa)">⏸</button>
+        <button type="button" class="speed-btn active" data-speed="1" title="Velocidad x1">×1</button>
+        <button type="button" class="speed-btn" data-speed="2" title="Velocidad x2">×2</button>
+        <button type="button" class="speed-btn" data-speed="5" title="Velocidad x5">×5</button>
+        <button type="button" class="speed-btn" data-speed="10" title="Velocidad x10">×10</button>
+        <button type="button" class="speed-btn" data-speed="30" title="Velocidad x30">×30</button>
+        <button type="button" class="speed-btn" data-speed="60" title="Velocidad x60">×60</button>
       </div>
       <div class="readout" id="readout" aria-live="polite">Sentmenat · zoom 13</div>
       <button id="btn-center" type="button" title="Centrar en Sentmenat">◎ Sentmenat</button>
     </header>
     <main id="map" aria-label="Mapa tactico de Espana"></main>
+    <aside id="unit-panel" hidden aria-label="Unidad seleccionada">
+      <div class="panel-head">
+        <strong id="panel-name">Escuadra</strong>
+        <button id="panel-close" type="button" aria-label="Cerrar panel">✕</button>
+      </div>
+      <div class="panel-body" id="panel-body">—</div>
+      <div class="panel-route" id="panel-route" hidden></div>
+      <div class="panel-actions">
+        <button id="btn-waypoint" type="button" aria-pressed="false">＋ Waypoint</button>
+        <button id="btn-confirm" type="button" disabled>Confirmar ruta</button>
+        <button id="btn-cancel-route" type="button" disabled>Cancelar ruta</button>
+      </div>
+      <div class="panel-hint" id="panel-hint">Toca una escuadra para seleccionarla. Con una escuadra seleccionada, toca el mapa para marcar el destino y confirma la ruta.</div>
+    </aside>
     <footer id="notice">
       <div id="map-status" role="status">Cargando mapa…</div>
-      Prototipo Fase 1: solo mapa real de España, edificios extruidos y marcador 3D de
-      inicio en Sentmenat. Todavía no hay unidades, combate ni economía.
+      Prototipo Fase 2: mapa real de España, edificios extruidos, 2 escuadras
+      en Sentmenat con movimiento por carreteras reales (OSRM) y tiempo de
+      juego con pausa y multiplicadores. Todavía no hay combate ni economía.
     </footer>
   </body>
 </html>
