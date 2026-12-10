@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0d1117" />
+    <meta name="description" content="GUERRILLA SPAIN - juego tactico de guerrilla sobre el mapa real de Espana. Fase 1: mapa." />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icon-192.svg" />
+    <link rel="apple-touch-icon" href="./icon-192.svg" />
+    <title>GUERRILLA SPAIN — Fase 1: Mapa</title>
+  </head>
+  <body>
+    <header id="topbar">
+      <div class="brand">
+        <span class="brand-mark">◆</span>
+        <span class="brand-name">GUERRILLA SPAIN</span>
+        <span class="phase-badge">Fase 1 · Mapa</span>
+      </div>
+      <div class="readout" id="readout" aria-live="polite">Sentmenat · zoom 13</div>
+      <button id="btn-center" type="button" title="Centrar en Sentmenat">◎ Sentmenat</button>
+    </header>
+    <main id="map" aria-label="Mapa tactico de Espana"></main>
+    <footer id="notice">
+      Prototipo Fase 1: solo mapa real de España, edificios extruidos y marcador 3D de
+      inicio en Sentmenat. Todavía no hay unidades, combate ni economía.
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
