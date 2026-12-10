@@ -1,7 +1,18 @@
-import { Map, NavigationControl, ScaleControl } from 'maplibre-gl';
+import { Map, NavigationControl, ScaleControl, setWorkerUrl } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import { createBeaconLayer, SENTMENAT } from './three-layer';
+// El worker de MapLibre NO se empaqueta dentro del bundle de Vite: por
+// defecto MapLibre lo busca en ./maplibre-gl-worker.mjs junto al modulo,
+// y en la build de produccion esa URL es ./assets/maplibre-gl-worker.mjs,
+// que no existe (404). Sin worker las teselas vectoriales nunca se
+// procesan: el estilo pinta su fondo pero no llega ninguna calle ni
+// edificio y el evento 'load' no se dispara jamas. Por eso el mapa se
+// veia negro. Con ?url Vite copia el worker a dist/ y setWorkerUrl le
+// dice a MapLibre donde esta de verdad.
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+
+setWorkerUrl(workerUrl);
 
 // ---------------------------------------------------------------------------
 // GUERRILLA SPAIN - Fase 1: mapa
@@ -16,6 +27,9 @@ import { createBeaconLayer, SENTMENAT } from './three-layer';
 // con fondo oscuro tactico y carreteras diferenciadas por tipo.
 // URL verificada (HTTP 200): https://tiles.openfreemap.org/styles/dark
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/dark';
+// Estilo de reserva (misma fuente de teselas, estilo claro) por si el
+// principal falla: se activa solo si el mapa no termina de cargar.
+const FALLBACK_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 
 // Sentmenat, Barcelona: punto de inicio de la guerrilla.
 const START_CENTER: [number, number] = SENTMENAT;
@@ -38,6 +52,14 @@ map.addControl(new NavigationControl({ visualizePitch: true }), 'top-right');
 map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
 
 const readout = document.getElementById('readout') as HTMLDivElement;
+const statusEl = document.getElementById('map-status') as HTMLDivElement | null;
+
+function setStatus(text: string, isError = false): void {
+  if (!statusEl) return;
+  statusEl.textContent = text;
+  statusEl.classList.toggle('is-error', isError);
+  statusEl.classList.toggle('is-ok', !isError);
+}
 
 function updateReadout(): void {
   const c = map.getCenter();
@@ -46,15 +68,68 @@ function updateReadout(): void {
 }
 
 map.on('move', updateReadout);
+
+// --- Extras del mapa (extrusion + baliza 3D) --------------------------------
+// Se anaden cuando el estilo esta listo. Protegidos con try/catch y con
+// comprobacion de duplicados: si algo falla aqui (por ejemplo la capa
+// three.js), el mapa base debe seguir funcionando y el error tiene que
+// verse en pantalla, no romper el bucle de render de MapLibre.
+function addMapExtras(): void {
+  try {
+    addBuildingExtrusion();
+  } catch (err) {
+    console.error('[GUERRILLA SPAIN] No se pudo anadir la extrusion de edificios:', err);
+    setStatus(`Error en edificios 3D: ${err instanceof Error ? err.message : String(err)}`, true);
+  }
+  try {
+    if (!map.getLayer('three-beacon')) {
+      map.addLayer(createBeaconLayer());
+    }
+  } catch (err) {
+    console.error('[GUERRILLA SPAIN] No se pudo anadir la baliza 3D:', err);
+    setStatus(`Error en la baliza 3D: ${err instanceof Error ? err.message : String(err)}`, true);
+  }
+}
+
 map.on('load', () => {
   updateReadout();
-  addBuildingExtrusion();
-  map.addLayer(createBeaconLayer());
+  setStatus('Mapa listo · Sentmenat');
+  addMapExtras();
 });
 
-map.on('error', (e) => {
-  console.error('[GUERRILLA SPAIN] Error del mapa:', e.error);
+// Tras un cambio de estilo (reserva) hay que volver a anadir los extras,
+// porque setStyle elimina las capas personalizadas.
+map.on('style.load', () => {
+  if (map.loaded()) addMapExtras();
 });
+
+map.on('idle', () => {
+  if (map.loaded()) setStatus('Mapa listo · Sentmenat');
+});
+
+// Errores visibles en la propia pagina, no solo en consola: en el movil
+// del usuario no hay consola, asi que el diagnostico tiene que verse aqui.
+map.on('error', (e) => {
+  const msg = e.error instanceof Error ? e.error.message : String(e.error ?? 'error desconocido');
+  console.error('[GUERRILLA SPAIN] Error del mapa:', e.error);
+  setStatus(`Error del mapa: ${msg}`, true);
+});
+
+// Si el mapa no termina de cargar en 15 s (por ejemplo, el estilo o las
+// teselas no responden), avisar en pantalla y probar con el estilo de
+// reserva. Solo se intenta una vez.
+let fallbackTried = false;
+window.setTimeout(() => {
+  if (map.loaded() || fallbackTried) return;
+  fallbackTried = true;
+  console.warn('[GUERRILLA SPAIN] El mapa no termino de cargar en 15 s; probando estilo de reserva.');
+  setStatus('El mapa no termina de cargar, probando estilo de reserva…', true);
+  map.once('style.load', () => {
+    setStatus('Mapa cargado con estilo de reserva');
+    addMapExtras();
+  });
+  map.setStyle(FALLBACK_STYLE_URL);
+}, 15000);
 
 // --- Edificios extruidos ----------------------------------------------------
 // El estilo OpenFreeMap ya trae una capa "building" plana. Encima anadimos
@@ -70,6 +145,7 @@ function addBuildingExtrusion(): void {
     console.warn('[GUERRILLA SPAIN] El estilo no trae capa "building"; sin extrusion.');
     return;
   }
+  if (map.getLayer('building-3d')) return;
   map.addLayer(
     {
       id: 'building-3d',
@@ -80,12 +156,21 @@ function addBuildingExtrusion(): void {
       paint: {
         'fill-extrusion-color': '#2b313c',
         'fill-extrusion-opacity': 0.92,
-        'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+        'fill-extrusion-base': [
+          'case',
+          ['has', 'render_min_height'],
+          ['get', 'render_min_height'],
+          0,
+        ],
         'fill-extrusion-height': [
-          'coalesce',
+          'case',
+          ['has', 'render_height'],
           ['get', 'render_height'],
-          ['*', ['to-number', ['get', 'building:levels']], 3],
-          7,
+          ['case',
+            ['has', 'building:levels'],
+            ['*', ['to-number', ['get', 'building:levels']], 3],
+            7,
+          ],
         ],
         'fill-extrusion-vertical-gradient': true,
       },

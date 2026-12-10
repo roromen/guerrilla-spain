@@ -69,6 +69,13 @@ body { display: flex; flex-direction: column; }
   border-top: 1px solid #30363d;
 }
 
+#map-status {
+  font-weight: 700;
+  color: #f59e0b;
+}
+#map-status.is-ok { color: #7ee787; }
+#map-status.is-error { color: #ff7b72; }
+
 @media (max-width: 640px) {
   .brand-name { font-size: 14px; }
   .readout { display: none; }
