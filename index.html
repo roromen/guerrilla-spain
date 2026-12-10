@@ -4,21 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#0d1117" />
-    <meta name="description" content="GUERRILLA SPAIN - juego tactico de guerrilla sobre el mapa real de Espana. Fase 2: unidades y movimiento." />
+    <meta name="description" content="GUERRILLA SPAIN - juego tactico de guerrilla sobre el mapa real de Espana. Fase 3: organizacion." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon-192.svg" />
     <link rel="apple-touch-icon" href="./icon-192.svg" />
-    <title>GUERRILLA SPAIN — Fase 2: Unidades</title>
+    <title>GUERRILLA SPAIN — Fase 3: Organización</title>
   </head>
   <body>
     <header id="topbar">
       <div class="brand">
         <span class="brand-mark">◆</span>
         <span class="brand-name">GUERRILLA SPAIN</span>
-        <span class="phase-badge">Fase 2 · Unidades</span>
+        <span class="phase-badge">Fase 3 · Organización</span>
       </div>
+      <button id="btn-org" type="button" title="Organización (tecla O)">☰ Organización</button>
       <div class="clock" id="game-clock" aria-live="polite">Día 1 · 08:00</div>
       <div class="speed-controls" role="group" aria-label="Velocidad del tiempo">
         <button type="button" class="speed-btn" data-speed="0" title="Pausa (se pueden dar órdenes en pausa)">⏸</button>
@@ -33,6 +34,16 @@
       <button id="btn-center" type="button" title="Centrar en Sentmenat">◎ Sentmenat</button>
     </header>
     <main id="map" aria-label="Mapa tactico de Espana"></main>
+    <aside id="org-panel" hidden aria-label="Organización de la guerrilla">
+      <div class="panel-head">
+        <strong>Organización</strong>
+        <button id="org-close" type="button" aria-label="Cerrar organización">✕</button>
+      </div>
+      <div class="org-msg" id="org-msg">Mando &gt; Brigada &gt; Pelotón &gt; Escuadra. Toca ▾ para colapsar, renombra en la casilla, arrastra soldados entre escuadras (PC) o usa los menús.</div>
+      <div id="org-tree"></div>
+      <div class="org-section"><strong>Vehículos</strong></div>
+      <div id="org-vehicles"></div>
+    </aside>
     <aside id="unit-panel" hidden aria-label="Unidad seleccionada">
       <div class="panel-head">
         <strong id="panel-name">Escuadra</strong>
@@ -49,9 +60,11 @@
     </aside>
     <footer id="notice">
       <div id="map-status" role="status">Cargando mapa…</div>
-      Prototipo Fase 2: mapa real de España, edificios extruidos, 2 escuadras
-      en Sentmenat con movimiento por carreteras reales (OSRM) y tiempo de
-      juego con pausa y multiplicadores. Todavía no hay combate ni economía.
+      Prototipo Fase 3: mapa claro de España (zonas verdes y agua azules),
+      edificios extruidos, 2 escuadras en Sentmenat con movimiento por
+      carreteras reales (OSRM) y tiempo de juego. Nuevo: organización
+      completa con jerarquía, roles, rangos y vehículos. Todavía no hay
+      combate ni economía.
     </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>

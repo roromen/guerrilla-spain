@@ -69,7 +69,8 @@ body { display: flex; flex-direction: column; }
 .speed-btn.active { background: #f59e0b; border-color: #f59e0b; color: #0d1117; }
 .speed-btn:active { background: #30363d; }
 
-#btn-center {
+#btn-center,
+#btn-org {
   min-height: 36px;
   padding: 6px 12px;
   border: 1px solid #f59e0b;
@@ -80,7 +81,131 @@ body { display: flex; flex-direction: column; }
   font-size: 13px;
   cursor: pointer;
 }
-#btn-center:active { background: #f59e0b; color: #0d1117; }
+#btn-center:active,
+#btn-org:active { background: #f59e0b; color: #0d1117; }
+
+/* --- Panel de organizacion (Fase 3): hoja inferior en movil, lateral en PC */
+#org-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: 30%;
+  z-index: 30;
+  overflow-y: auto;
+  background: rgba(13, 17, 23, 0.97);
+  border-top: 1px solid #30363d;
+  border-radius: 16px 16px 0 0;
+  padding: 12px 14px 20px;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5);
+}
+#org-panel[hidden] { display: none; }
+#org-close {
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  background: transparent;
+  color: #e6edf3;
+  cursor: pointer;
+}
+.org-msg { margin-top: 6px; font-size: 12px; line-height: 1.5; color: #9da7b3; }
+.org-msg.is-error { color: #ff7b72; }
+.org-section { margin-top: 14px; font-size: 14px; }
+.org-node { margin-top: 6px; padding-left: calc(var(--depth, 0) * 14px); }
+.org-node-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.org-toggle {
+  min-width: 32px;
+  min-height: 32px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #161b22;
+  color: #e6edf3;
+  cursor: pointer;
+}
+.org-kind { font-size: 10px; font-weight: 800; letter-spacing: 0.06em; color: #f59e0b; }
+.org-name {
+  flex: 1;
+  min-width: 140px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #161b22;
+  color: #e6edf3;
+  font-weight: 700;
+  font-size: 13px;
+}
+.org-parent,
+.org-soldier select,
+.org-squad-actions select,
+.org-new select,
+.org-bulk select,
+.org-vehicle select {
+  min-height: 36px;
+  padding: 4px 6px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #161b22;
+  color: #e6edf3;
+  font-size: 12px;
+  max-width: 100%;
+}
+.org-squad-info { margin: 4px 0 4px 38px; font-size: 12px; color: #c9d1d9; }
+.org-soldiers { list-style: none; margin: 4px 0 4px 38px; padding: 0; }
+.org-soldier {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 4px;
+  border-bottom: 1px solid #21262d;
+  font-size: 13px;
+}
+.org-soldier input[type="checkbox"] { min-width: 22px; min-height: 22px; }
+.org-soldier-name { min-width: 64px; font-weight: 600; }
+.org-leader { color: #f59e0b; }
+.org-soldier button,
+.org-squad-actions button,
+.org-new button,
+.org-bulk button,
+.org-vehicle button {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #161b22;
+  color: #e6edf3;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+}
+.org-squad-actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 6px 38px; }
+.org-squad-actions input,
+.org-new input {
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #161b22;
+  color: #e6edf3;
+  font-size: 12px;
+}
+.org-new, .org-bulk { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 12px; font-size: 13px; }
+.org-vehicle { margin-top: 8px; font-size: 13px; line-height: 1.6; color: #c9d1d9; }
+.org-vehicle .locked { color: #ff7b72; }
+
+@media (min-width: 641px) {
+  #org-panel {
+    left: auto;
+    right: 12px;
+    top: 60px;
+    bottom: 12px;
+    width: 420px;
+    border: 1px solid #30363d;
+    border-radius: 12px;
+  }
+}
 
 #map { flex: 1; min-height: 0; width: 100%; }
 

@@ -37,20 +37,30 @@ function kmhToMs(kmh: number): number {
   return (kmh * 1000) / 3600;
 }
 
+export interface RouteSpeeds {
+  roadKmh: number;
+  offRoadKmh: number;
+}
+
+const DEFAULT_SPEEDS: RouteSpeeds = {
+  roadKmh: BALANCE.movement.walkRoadKmh,
+  offRoadKmh: BALANCE.movement.walkOffRoadKmh,
+};
+
 /** Ruta aproximada (plan B): linea recta, campo a traves, velocidad lenta. */
-export function fallbackLeg(from: LngLat, to: LngLat): RouteLeg {
+export function fallbackLeg(from: LngLat, to: LngLat, speeds: RouteSpeeds = DEFAULT_SPEEDS): RouteLeg {
   const points: LngLat[] = [from, to];
   const distanceM = haversineM(from, to);
   return {
     points,
     distanceM,
-    durationGameS: distanceM / kmhToMs(BALANCE.movement.walkOffRoadKmh),
+    durationGameS: distanceM / kmhToMs(speeds.offRoadKmh),
     kind: 'campo',
     source: 'aproximada',
   };
 }
 
-async function fetchOsrmLeg(from: LngLat, to: LngLat): Promise<RouteLeg> {
+async function fetchOsrmLeg(from: LngLat, to: LngLat, speeds: RouteSpeeds): Promise<RouteLeg> {
   const url =
     `${BALANCE.routing.osrmBaseUrl}/${from[0]},${from[1]};${to[0]},${to[1]}` +
     '?overview=full&geometries=geojson';
@@ -72,7 +82,7 @@ async function fetchOsrmLeg(from: LngLat, to: LngLat): Promise<RouteLeg> {
     return {
       points: coords,
       distanceM,
-      durationGameS: distanceM / kmhToMs(BALANCE.movement.walkRoadKmh),
+      durationGameS: distanceM / kmhToMs(speeds.roadKmh),
       kind: 'carretera',
       source: 'osrm',
     };
@@ -88,18 +98,19 @@ export async function getRoute(
   from: LngLat,
   waypoints: LngLat[],
   to: LngLat,
+  speeds: RouteSpeeds = DEFAULT_SPEEDS,
 ): Promise<RouteLeg[]> {
   const stops: LngLat[] = [from, ...waypoints, to];
   const legs: RouteLeg[] = [];
   for (let i = 1; i < stops.length; i++) {
     try {
-      legs.push(await fetchOsrmLeg(stops[i - 1], stops[i]));
+      legs.push(await fetchOsrmLeg(stops[i - 1], stops[i], speeds));
     } catch (err) {
       console.warn(
         '[GUERRILLA SPAIN] OSRM fallo en un tramo, usando ruta aproximada:',
         err,
       );
-      legs.push(fallbackLeg(stops[i - 1], stops[i]));
+      legs.push(fallbackLeg(stops[i - 1], stops[i], speeds));
     }
   }
   return legs;

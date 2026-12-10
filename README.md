@@ -1,14 +1,72 @@
-# GUERRILLA SPAIN — Fase 2: Unidades y movimiento
+# GUERRILLA SPAIN — Fase 3: Organización
 
 Juego táctico de guerrilla en tiempo real sobre el mapa real de España.
 Empieza débil en Sentmenat, Barcelona. Ambientación ficticia: el enemigo se
 llama de forma configurable ("Fuerzas del Estado" y "Policía"), sin personas
 reales ni eventos reales actuales.
 
-**Esta es la Fase 2.** Sobre el mapa de la Fase 1 (ya confirmado por el
-usuario), añade unidades 3D, tiempo de juego y movimiento por carreteras
-reales. No hay combate, economía, niebla de guerra ni guardado de partida
-todavía: eso llega en las fases 3-10.
+**Esta es la Fase 3.** Sobre el mapa y las unidades de las Fases 1-2 (ya
+confirmadas por el usuario), añade la organización militar completa y un
+mapa claro. No hay combate, economía, niebla de guerra ni guardado de
+partida todavía: eso llega en las fases 4-10.
+
+## Qué incluye la Fase 3
+
+- **Cambio de estilo del mapa (petición del usuario):** el estilo oscuro
+  de las Fases 1-2 se veía todo negro en general. Ahora el mapa base es
+  OpenFreeMap **"liberty"** (claro): fondo crema, parques y bosques en
+  verde, agua en azul, campo en tonos naturales y carreteras bien
+  diferenciadas. La UI táctica oscura se mantiene por encima. El estilo
+  de reserva pasa a ser OpenFreeMap "bright" (también claro).
+- **Edificios extruidos adaptados al estilo claro:** el estilo liberty ya
+  trae su propia capa `building-3d`, pero sin altura de reserva (los
+  edificios sin `render_height` quedarían planos). Se oculta la del
+  estilo y se añade la nuestra (`gs-building-3d`) con la misma expresión
+  de alturas de la Fase 1 (`render_height`, si no `levels × 3 m`, si no
+  7 m) y color gris azulado `#7c8694`, que se lee bien sobre el mapa
+  claro. La fuente sigue siendo `openmaptiles` / `building`, igual que
+  en el estilo oscuro.
+- **Jerarquía editable** (`src/sim/org.ts`): Mando de Zona — Sentmenat >
+  Brigada del Vallès > 1.ª Sección > Escuadra Alfa y Escuadra Bravo.
+  Cada nodo se puede renombrar (casilla de texto) y mover a otro superior
+  del nivel inmediatamente superior (menú "Mover a…", o arrastrar y
+  soltar en PC). No se permiten saltos de nivel ni ciclos.
+- **Soldados simples:** un rol y un rango cada uno. Roles: fusilero,
+  ametrallador, tirador selecto, médico, conductor, ingeniero, observador,
+  espía, logística, radio/mando. Rangos: Soldado (+0%), Cabo (+5%),
+  Sargento (+10%), Teniente (+15%), Capitán (+20%) — solo etiqueta y
+  bonus de mando del líder (el combate que lo usa llega en la Fase 8).
+  Alfa empieza con sargento, ametrallador y médico; Bravo con tirador
+  selecto e ingeniero.
+- **Acciones de organización:** crear escuadra desde plantilla (Estándar,
+  Apoyo, Reconocimiento), renombrar, dividir (soldados seleccionados con
+  checkbox; cada parte queda entre 2 y 8 soldados), fusionar (total
+  máximo 8), reasignar soldados uno a uno (checkbox + destino, o
+  arrastrar y soltar en PC), poner líderes (★) y simular bajas.
+- **Vehículos** (todo en `src/data/balance.ts`): coche (5 plazas,
+  90 km/h), furgoneta (8, 80 km/h), camión (12, 70 km/h), moto (2,
+  70 km/h), todoterreno (5, 85 km/h) y blindado ligero (6, 65 km/h,
+  blindaje 60, **bloqueado** hasta tener suministros o capturas, Fase 5).
+  Empieza con 1 coche y 1 furgoneta aparcados en Sentmenat, asignables
+  desde el panel. Cada soldado tiene asiento (conductor, copiloto,
+  pasajero, torreta en el blindado); si el conductor causa baja, otro
+  toma el volante (primero un conductor de rol, si no un pasajero).
+  Una escuadra con vehículo se mueve a la velocidad del vehículo por
+  carretera (el ETA y la ruta OSRM usan esa velocidad) y se ve el
+  vehículo 3D junto a su unidad en el mapa (a zoom ≥ 12).
+- **Pantalla de organización:** botón "☰ Organización" en la barra
+  superior (o tecla `O`). En móvil es una hoja inferior; en PC, un
+  panel lateral. Árbol colapsable de la jerarquía, lista de soldados con
+  rol y rango editables, selección múltiple, menú contextual con los
+  menús desplegables, y sección de vehículos. Los cambios se reflejan
+  en el mapa: una escuadra dividida aparece como dos unidades, una
+  fusionada como una sola, y el icono con el número de soldados se
+  actualiza.
+- **Test headless de la organización** (`tests/simulate-phase3.ts`):
+  40 checks (jerarquía inicial, renombrar, dividir, fusionar, mover
+  soldados, líderes, plantillas, vehículos y asientos, baja del
+  conductor y del líder, escuadra vacía que desaparece, mover nodos).
+  El test de la Fase 2 sigue pasando (29 checks, OSRM en vivo 841 m).
 
 ## Qué incluye la Fase 2
 
@@ -55,7 +113,7 @@ todavía: eso llega en las fases 3-10.
   29 checks (reloj, geometría, movimiento, cadenas de tramos,
   determinismo del tick fijo, cancelar ruta y OSRM en vivo).
 
-## Cómo se juega (Fase 2)
+## Cómo se juega (Fase 3)
 
 1. Toca la Escuadra Alfa o Bravo en el mapa (o acércate y toca un
    muñeco). Se abre el panel inferior.
@@ -66,11 +124,18 @@ todavía: eso llega en las fases 3-10.
    para verla avanzar rápido. En pausa puedes dar órdenes igualmente.
 5. Con Shift + clic (PC) o el botón "＋ Waypoint" (móvil), añade puntos
    intermedios antes de confirmar.
+6. Pulsa "☰ Organización" (o la tecla `O` en PC) para abrir la
+   pantalla de organización: renombra unidades, cambia roles y rangos,
+   divide o fusiona escuadras, mueve soldados y asigna el coche o la
+   furgoneta a una escuadra. Con vehículo, la escuadra viaja mucho más
+   rápido por carretera.
 
 - Vite + TypeScript, un solo código para PC y móvil.
 - Mapa de toda España con MapLibre GL JS y datos de OpenStreetMap, cargado
   por teselas vectoriales bajo demanda.
-- Estilo táctico oscuro, con carreteras diferenciadas por tipo.
+- Estilo claro OpenFreeMap "liberty" (Fase 3; antes "dark"): fondo crema,
+  zonas arboladas en verde, agua en azul, carreteras diferenciadas por
+  tipo. Estilo de reserva "bright".
 - Vista inicial en Sentmenat, Barcelona (41.610, 2.137), zoom ~13.5.
   Zoom máximo 20: permite acercarse a unos 15 m sobre la calle.
 - Edificios extruidos desde la huella de OSM (`fill-extrusion`):
@@ -119,21 +184,21 @@ suyo no pueda romper el bucle de render, la expresión de alturas usa
 `case`/`has` en vez de `coalesce`/`to-number` sobre propiedades
 ausentes, y hay estilo de reserva automático a los 15 s.
 
-## Estilo de teselas elegido
+## Estilo de teselas elegido (Fase 3: cambio a claro)
 
-**OpenFreeMap "dark"** — `https://tiles.openfreemap.org/styles/dark`
+**OpenFreeMap "liberty"** — `https://tiles.openfreemap.org/styles/liberty`
 
-Se eligió frente a los demotiles de MapLibre porque es un estilo completo y
-mantenido (47 capas, fuente vectorial `openmaptiles` del planeta OSM), con
-fondo oscuro táctico, sin clave de API y sin Google Maps. Verificado con
-HTTP 200 tanto el JSON del estilo como una tesela vectorial real de
-Sentmenat (`.../planet/20261122_124456_pt/14/8289/6106.pbf` → 200, 22 KB,
-decodificada: 79 tramos de carretera, edificios y topónimo Sentmenat).
-Ojo: la URL de tesela sin el segmento de versión del planeta
-(`.../planet/14/…`) responde 200 pero vacía (0 bytes); MapLibre usa la
-URL versionada que devuelve el TileJSON, así que no es un problema en la
-práctica. La capa de edificios del estilo es plana; la extrusión 3D la
-añade este proyecto encima.
+En las Fases 1-2 se usaba OpenFreeMap "dark". El usuario pidió el cambio
+porque el mapa se veía todo negro en general: liberty es claro (fondo
+`#f8f4f0`), con parques en verde `#d8e8c8`, bosques en verde, agua en
+azul `rgb(158,189,255)` y carreteras bien diferenciadas. Es el mismo
+proveedor y la misma fuente vectorial `openmaptiles` del planeta OSM
+(111 capas), sin clave de API y sin Google Maps. Verificado con HTTP 200
+tanto el JSON del estilo como una tesela vectorial real de Sentmenat
+(`.../planet/20261122_124456_pt/14/8289/6106.pbf` → 200, 22 KB). La capa
+de edificios del estilo es plana; la extrusión 3D la añade este proyecto
+encima (ver arriba: se oculta la `building-3d` del estilo para no
+duplicar la extrusión).
 
 ## Probar en local
 
@@ -147,6 +212,9 @@ npm run preview  # sirve dist/ en http://localhost:4173
 # Test headless de la simulación de la Fase 2 (29 checks):
 ./node_modules/.bin/esbuild tests/simulate-phase2.ts --bundle --platform=node --format=esm --outfile=/tmp/gs-phase2-test.mjs
 node /tmp/gs-phase2-test.mjs
+# Test headless de la organización de la Fase 3 (40 checks):
+./node_modules/.bin/esbuild tests/simulate-phase3.ts --bundle --platform=node --format=esm --outfile=/tmp/gs-phase3-test.mjs
+node /tmp/gs-phase3-test.mjs
 ```
 
 ## Desplegar en GitHub Pages
@@ -170,8 +238,12 @@ solo `maplibre-gl`, `three` y las herramientas de build (`vite`,
 
 ## Qué falta (fases siguientes)
 
-- Fase 3: organización militar (jerarquía, roles, rangos, vehículos).
 - Fase 4: identidad (nombre y editor de bandera) y construcción de props.
+  Nota del usuario (10-12-2026): en esa fase se estudiará también poder
+  construir terreno y carreteras nuevas (con equipo, tiempo y recursos);
+  OSRM no conoce los descampados ni las carreteras que construya el
+  jugador, así que esas carreteras nuevas tendrán que entrar en el grafo
+  local de rutas del juego, no en OSRM.
 - Fase 5: economía de suministros, almacenes y reclutamiento.
 - Fase 6: niebla de guerra, observadores y espías.
 - Fase 7: enemigo (policía, alerta por zonas, ejército).
@@ -186,6 +258,15 @@ solo `maplibre-gl`, `three` y las herramientas de build (`vite`,
   o cae, el juego sigue funcionando con el plan B (línea recta, campo a
   través, 3 km/h), marcado como aproximado en la UI. El grafo local de
   OSM previsto en el plan sigue pendiente para fases posteriores.
+  Además, OSRM se pide siempre con perfil a pie (también para las
+  escuadras con vehículo: la geometría de la ruta es la misma y solo
+  cambia la velocidad y el ETA); el perfil de coche y el grafo local
+  llegarán con el grafo propio.
+- **Estilo claro (Fase 3):** liberty trae su propia capa `building-3d`
+  sin altura de reserva; el juego la oculta y pone la suya con alturas
+  estimadas. Si OpenFreeMap cambia el nombre de esa capa, la extrusión
+  del estilo quedaría visible y la nuestra se sumaría encima: se vería
+  doble, pero el mapa seguiría funcionando.
 - **Alturas de edificios en OSM:** la mayoría de edificios de pueblos como
   Sentmenat no tienen `height` ni `building:levels` en OSM. La huella es
   real, pero la altura se estima (7 m por defecto). No es un error del

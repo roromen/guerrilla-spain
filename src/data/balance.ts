@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
-// GUERRILLA SPAIN - Balance de la Fase 2 (y base para fases posteriores).
+// GUERRILLA SPAIN - Balance de la Fase 3 (y base para fases posteriores).
 // Todo el balance vive aqui: nada de numeros escondidos en el codigo de la
-// simulacion, el render o la UI. Si hay que ajustar velocidades, tamanos
-// de escuadra o la escala de tiempo, se toca solo este archivo.
+// simulacion, el render o la UI. Si hay que ajustar velocidades, tamanos,
+// roles, rangos o vehiculos, se toca solo este archivo.
 // ---------------------------------------------------------------------------
 
 export const BALANCE = {
@@ -43,6 +43,11 @@ export const BALANCE = {
   squads: {
     /** Soldados por escuadra inicial. */
     size: 5,
+    /** Tamano minimo de una escuadra al dividirla (una escuadra dividida
+     *  puede quedar en 2; para crear una escuadra nueva se usan 4-8). */
+    minSize: 2,
+    /** Tamano maximo de una escuadra (tambien limite al fusionar). */
+    maxSize: 8,
     /** Separacion entre soldados de la formacion, en metros. */
     formationSpacingM: 2.5,
   },
@@ -68,6 +73,117 @@ export const BALANCE = {
   /** Seleccion con el dedo / raton: distancia maxima en pixeles de pantalla
    *  entre el toque y el centro de una escuadra para seleccionarla. */
   selectionHitRadiusPx: 40,
+
+  // --- Organizacion (Fase 3) ------------------------------------------------
+
+  /** Roles de soldado. Cada soldado tiene un rol y un rango; nada mas. */
+  roles: [
+    'fusilero',
+    'ametrallador',
+    'tirador selecto',
+    'médico',
+    'conductor',
+    'ingeniero',
+    'observador',
+    'espía',
+    'logística',
+    'radio/mando',
+  ] as const,
+
+  /** Rangos: solo etiqueta + bonus de mando. El bonus lo aplica el lider
+   *  de la unidad a la moral/coordinacion de su unidad (en esta fase se
+   *  muestra en el panel; el combate que lo usa llega en la Fase 8). */
+  ranks: {
+    soldado: { label: 'Soldado', bonusPct: 0 },
+    cabo: { label: 'Cabo', bonusPct: 5 },
+    sargento: { label: 'Sargento', bonusPct: 10 },
+    teniente: { label: 'Teniente', bonusPct: 15 },
+    capitan: { label: 'Capitán', bonusPct: 20 },
+  } as const,
+
+  /** Orden de los rangos (para promocionar al siguiente al mando). */
+  rankOrder: ['soldado', 'cabo', 'sargento', 'teniente', 'capitan'] as const,
+
+  /** Plantillas de escuadra (copiables desde la pantalla de organizacion). */
+  squadTemplates: {
+    estandar: {
+      name: 'Estándar',
+      roles: ['fusilero', 'fusilero', 'fusilero', 'fusilero', 'fusilero'],
+    },
+    apoyo: {
+      name: 'Apoyo',
+      roles: ['fusilero', 'fusilero', 'ametrallador', 'médico', 'tirador selecto'],
+    },
+    reconocimiento: {
+      name: 'Reconocimiento',
+      roles: ['observador', 'tirador selecto', 'fusilero', 'fusilero', 'radio/mando'],
+    },
+  } as const,
+
+  /** Vehiculos. Velocidad por carretera y campo a traves (km/h de juego),
+   *  blindaje (0-100, abstracto) y consumo (litros/100 km, abstracto).
+   *  El blindado ligero esta bloqueado hasta tener suministros o capturas
+   *  (la economia llega en la Fase 5): no se puede asignar en la Fase 3. */
+  vehicles: {
+    coche: {
+      label: 'Coche',
+      capacity: 5,
+      roadKmh: 90,
+      offRoadKmh: 35,
+      armor: 0,
+      consumption: 6,
+      locked: false,
+    },
+    furgoneta: {
+      label: 'Furgoneta',
+      capacity: 8,
+      roadKmh: 80,
+      offRoadKmh: 30,
+      armor: 5,
+      consumption: 9,
+      locked: false,
+    },
+    camion: {
+      label: 'Camión',
+      capacity: 12,
+      roadKmh: 70,
+      offRoadKmh: 25,
+      armor: 10,
+      consumption: 14,
+      locked: false,
+    },
+    moto: {
+      label: 'Moto',
+      capacity: 2,
+      roadKmh: 70,
+      offRoadKmh: 45,
+      armor: 0,
+      consumption: 3,
+      locked: false,
+    },
+    todoterreno: {
+      label: 'Todoterreno',
+      capacity: 5,
+      roadKmh: 85,
+      offRoadKmh: 55,
+      armor: 10,
+      consumption: 8,
+      locked: false,
+    },
+    blindado: {
+      label: 'Vehículo blindado ligero',
+      capacity: 6,
+      roadKmh: 65,
+      offRoadKmh: 40,
+      armor: 60,
+      consumption: 12,
+      locked: true,
+      lockReason: 'Bloqueado: necesita suministros o capturas (Fase 5)',
+    },
+  } as const,
 } as const;
 
 export type SpeedMultiplier = (typeof BALANCE.speeds)[number];
+export type VehicleType = keyof typeof BALANCE.vehicles;
+export type SquadTemplateId = keyof typeof BALANCE.squadTemplates;
+export type RankId = keyof typeof BALANCE.ranks;

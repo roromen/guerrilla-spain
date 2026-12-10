@@ -67,7 +67,7 @@ check('plan B: ruta aproximada campo a traves', leg.source === 'aproximada' && l
 check('plan B: duracion = distancia / 3 km/h', approx(leg.durationGameS, (leg.distanceM / 3000) * 3600, 1), `${leg.distanceM.toFixed(0)} m -> ${leg.durationGameS.toFixed(0)} s`);
 setRoute(squad, [leg]);
 check('escuadra en movimiento tras setRoute', squad.state === 'moving');
-check('ETA inicial = duracion del tramo', approx(etaGameSeconds(squad), leg.durationGameS, 1));
+check('ETA inicial = duracion del tramo', approx(etaGameSeconds(state, squad), leg.durationGameS, 1));
 advance(state, leg.durationGameS / 2);
 check('a mitad de camino sigue moviendose', squad.state === 'moving');
 check(

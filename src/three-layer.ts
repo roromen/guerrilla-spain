@@ -6,7 +6,7 @@ import type {
 } from 'maplibre-gl';
 import * as THREE from 'three';
 import { BALANCE } from './data/balance';
-import type { Squad } from './sim/engine';
+import type { Squad, Vehicle } from './sim/engine';
 
 /**
  * Capa personalizada de three.js sobre MapLibre (API MapLibre v6).
@@ -32,9 +32,12 @@ const FORMATION_OFFSETS: [number, number][] = [
   [2.5, -2],
   [-2.5, 2],
   [-2.5, -2],
+  [5, 0],
+  [-5, 0],
+  [0, 4],
 ];
 
-const MAX_SOLDIERS = 20;
+const MAX_SOLDIERS = 64;
 
 function makeIconTexture(label: string, color: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -63,11 +66,24 @@ interface SquadVisuals {
   icon: THREE.Sprite;
   formation: THREE.Group;
   color: THREE.Color;
+  /** Numero de soldados con el que se dibujo el icono / la formacion. */
+  count: number;
 }
+
+/** Color de cada tipo de vehiculo en el mapa. */
+const VEHICLE_COLORS: Record<string, number> = {
+  coche: 0xb8bec6,
+  furgoneta: 0xe8e8e8,
+  camion: 0x8a7f70,
+  moto: 0xd43d2a,
+  todoterreno: 0x4a6b3a,
+  blindado: 0x4a5240,
+};
 
 export function createWorldLayer(
   getSquads: () => Squad[],
   getSelectedId: () => string | null,
+  getVehicles: () => Vehicle[] = () => [],
 ): CustomLayerInterface {
   let map: MapLibreMap;
   let renderer: THREE.WebGLRenderer;
@@ -79,6 +95,7 @@ export function createWorldLayer(
   let heads: THREE.InstancedMesh;
   let selectionRing: THREE.Mesh;
   const visuals = new Map<string, SquadVisuals>();
+  const vehicleVisuals = new Map<string, THREE.Group>();
   const tmpMatrix = new THREE.Matrix4();
   const tmpPos = new THREE.Vector3();
   const tmpQuat = new THREE.Quaternion();
@@ -251,8 +268,37 @@ export function createWorldLayer(
             formation.add(dot);
           }
           scene.add(formation);
-          vis = { icon, formation, color };
+          vis = { icon, formation, color, count: squad.soldiers.length };
           visuals.set(squad.id, vis);
+        }
+
+        // Si la escuadra cambio de tamano (division, fusion, bajas), el
+        // icono con el numero y los puntos de la formacion se redibujan.
+        if (vis.count !== squad.soldiers.length) {
+          vis.count = squad.soldiers.length;
+          const oldMap = (vis.icon.material as THREE.SpriteMaterial).map;
+          vis.icon.material.map = makeIconTexture(String(squad.soldiers.length), squad.color);
+          oldMap?.dispose();
+          // Puntos de la formacion: los dos primeros hijos son el disco
+          // y el anillo; los demas son los puntos de los soldados.
+          while (vis.formation.children.length > 2) {
+            const child = vis.formation.children[2];
+            vis.formation.remove(child);
+          }
+          for (const [along, side] of FORMATION_OFFSETS.slice(0, squad.soldiers.length)) {
+            const dot = new THREE.Mesh(
+              new THREE.CircleGeometry(1.1, 16),
+              new THREE.MeshBasicMaterial({
+                color: vis.color,
+                transparent: true,
+                opacity: 0.95,
+                side: THREE.DoubleSide,
+                depthTest: false,
+              }),
+            );
+            dot.position.set(side, along, 0.5);
+            vis.formation.add(dot);
+          }
         }
 
         const merc = MercatorCoordinate.fromLngLat(squad.pos, 0);
@@ -302,6 +348,42 @@ export function createWorldLayer(
       bodies.instanceMatrix.needsUpdate = true;
       heads.instanceMatrix.needsUpdate = true;
       if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
+
+      // --- Vehiculos: una caja + cabina por vehiculo. Si esta asignado,
+      // va junto a su escuadra (detras de la formacion); si no, aparcado
+      // en su deposito de Sentmenat. Solo se ven a zoom medio/cercano.
+      const showVehicles = zoom >= 12;
+      for (const vehicle of getVehicles()) {
+        let vg = vehicleVisuals.get(vehicle.id);
+        if (!vg) {
+          vg = new THREE.Group();
+          const vcolor = VEHICLE_COLORS[vehicle.type] ?? 0x999999;
+          const body = new THREE.Mesh(
+            new THREE.BoxGeometry(2, 4.5, 1.2),
+            new THREE.MeshStandardMaterial({ color: vcolor }),
+          );
+          body.position.set(0, 0, 0.7);
+          vg.add(body);
+          const cabin = new THREE.Mesh(
+            new THREE.BoxGeometry(1.8, 2, 0.9),
+            new THREE.MeshStandardMaterial({ color: 0x22303f }),
+          );
+          cabin.position.set(0, -0.4, 1.6);
+          vg.add(cabin);
+          scene.add(vg);
+          vehicleVisuals.set(vehicle.id, vg);
+        }
+        const squadOfVehicle = squads.find((s) => s.id === vehicle.squadId);
+        const vpos: [number, number] = squadOfVehicle
+          ? [squadOfVehicle.pos[0] + 0.00012, squadOfVehicle.pos[1] - 0.00012]
+          : vehicle.depot;
+        const vmerc = MercatorCoordinate.fromLngLat(vpos, 0);
+        const vscale = vmerc.meterInMercatorCoordinateUnits();
+        vg.visible = showVehicles;
+        vg.position.set(vmerc.x, vmerc.y, 0);
+        vg.scale.set(vscale, vscale, vscale);
+        vg.rotation.z = squadOfVehicle ? -squadOfVehicle.heading : 0;
+      }
 
       // Anillo de seleccion sobre la escuadra seleccionada.
       const selected = squads.find((s) => s.id === selectedId);
