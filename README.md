@@ -243,6 +243,14 @@ llega en las Fases 7 y 8.
   consola). Si el mapa no termina de cargar en 15 s, prueba
   automáticamente con el estilo de reserva OpenFreeMap "liberty".
 
+## Incidencia resuelta: escuadras invisibles (11-12-2026)
+
+**Síntoma:** las escuadras existían en los datos (Organización listaba Alfa y Bravo, 5 soldados cada una) pero a ningún zoom se veía ni un soldado, ni un icono, ni una etiqueta en Sentmenat, y tocar el centro del mapa no abría ningún panel.
+
+**Causa raíz:** los visuales se dibujaban a escala real. A zoom 13,5, 1 m = 0,1 px: un soldado de 1,5 m medía 0,15 px, el disco de formación de 16 m medía 1,6 px y el icono de 70 m, 7 px. La capa 3D sí funcionaba (calles y edificios se veían), pero todo lo que dibujaba era sub-píxel. Tres bugs más: la cápsula 3D tiene su eje en Y y en Mercator lo vertical es Z, así que el muñeco quedaba tumbado; el `InstancedMesh` de los soldados se descartaba por frustum culling (su bounding sphere está en el origen Mercator, no en las instancias); y `updatePanel()` rellenaba el panel de unidad pero nunca quitaba su atributo `hidden`, así que seleccionar no abría nada.
+
+**Arreglo:** tamaños en píxeles de pantalla (`src/sim/unit-visual.ts`): icono 56 px, disco de formación 60 px, muñecos ~26 px de alto (3–18 m reales), anillo de selección 36 px, vehículos y props exagerados con tope. Muñecos de pie (giro 90° en X + rumbo), `frustumCulled = false` en instancias, iconos, formaciones, vehículos, props, baliza y anillo, y el panel de unidad se muestra al seleccionar.
+
 ## Incidencia resuelta: mapa negro (10-12-2026)
 
 **Síntoma:** el mapa se veía negro: solo el fondo `rgb(12,12,12)` del

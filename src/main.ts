@@ -87,6 +87,12 @@ const START_ZOOM = 13.5;
 let state: GameState = createInitialState();
 let settings: GameSettings = loadSettings();
 let selectedId: string | null = null;
+/** true si el usuario cerro el panel de unidad a mano: no volver a
+ *  abrirlo solo hasta que seleccione otra escuadra. Sin esto, el panel
+ *  de unidad nunca se mostraba: updatePanel() lo rellenaba pero jamas
+ *  quitaba el atributo hidden, asi que seleccionar una escuadra no
+ *  abria ningun panel ni se veia resaltado. */
+let panelDismissed = false;
 /** Destinos pendientes de confirmar (waypoints), en orden. */
 let pendingWaypoints: LngLat[] = [];
 /** Tramos de la ruta pendiente (preview), o null si no hay. */
@@ -469,6 +475,7 @@ function refreshPlayerRoads(): void {
 // --- Seleccion y ordenes ----------------------------------------------------
 function selectSquad(id: string | null): void {
   selectedId = id;
+  if (id !== null) panelDismissed = false;
   pendingWaypoints = [];
   pendingLegs = null;
   setWaypointMode(false);
@@ -595,6 +602,8 @@ map.on('contextmenu', (e) => {
 // --- Panel de unidad --------------------------------------------------------
 function updatePanel(): void {
   const squad = selectedSquad();
+  // El panel SI se muestra: antes updatePanel() nunca quitaba hidden.
+  panel.hidden = panelDismissed && !squad;
   if (!squad) {
     panelName.textContent = 'Ninguna unidad seleccionada';
     panelBody.textContent = `2 escuadras en Sentmenat: Escuadra Alfa y Escuadra Bravo (${BALANCE.squads.size} soldados cada una).`;
@@ -983,6 +992,7 @@ btnCancelRoute.addEventListener('click', () => {
 });
 btnWaypoint.addEventListener('click', () => setWaypointMode(!waypointMode));
 document.getElementById('panel-close')?.addEventListener('click', () => {
+  panelDismissed = true;
   selectSquad(null);
   panel.hidden = true;
 });

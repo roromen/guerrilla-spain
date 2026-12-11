@@ -6,6 +6,15 @@ import type {
 } from 'maplibre-gl';
 import * as THREE from 'three';
 import { BALANCE } from './data/balance';
+import {
+  FORMATION_OFFSETS_PX,
+  UNIT_VISUAL_PX,
+  metersPerPixel,
+  propScaleFactor,
+  pxToMeters,
+  soldierHeightM,
+  vehicleScaleFactor,
+} from './sim/unit-visual';
 import type { Squad, Vehicle } from './sim/engine';
 import type { Prop } from './sim/economy';
 import { drawFlag, type Identity } from './sim/identity';
@@ -28,17 +37,9 @@ import { loadSettings, soldiersMinZoomForQuality } from './sim/settings';
 
 const SENTMENAT: [number, number] = [2.137, 41.61];
 
-/** Desplazamientos de la formacion, en metros [adelante, lado]. */
-const FORMATION_OFFSETS: [number, number][] = [
-  [0, 0],
-  [2.5, 2],
-  [2.5, -2],
-  [-2.5, 2],
-  [-2.5, -2],
-  [5, 0],
-  [-5, 0],
-  [0, 4],
-];
+// Los desplazamientos de la formacion viven en src/sim/unit-visual.ts
+// (FORMATION_OFFSETS_PX, en pixeles de pantalla, no en metros: a escala
+// real los 5 soldados cabian en 2 px y eran invisibles).
 
 const MAX_SOLDIERS = 64;
 
@@ -280,22 +281,37 @@ export function createWorldLayer(
       ring.position.set(0, 0, 0.5);
       marker.add(ring);
       scene.add(marker);
+      marker.traverse((o) => { o.frustumCulled = false; });
 
       // --- Soldados (InstancedMesh: un cuerpo y una cabeza por soldado) ---
+      // frustumCulled = false es obligatorio: el bounding sphere de un
+      // InstancedMesh se calcula desde su geometria en el origen (0,0,0
+      // del mundo Mercator), no desde las matrices de las instancias, asi
+      // que three.js lo descartaria entero por estar "fuera de pantalla"
+      // aunque las instancias esten en Sentmenat.
       const bodyGeo = new THREE.CapsuleGeometry(0.26, 0.95, 4, 10);
       const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
       bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, MAX_SOLDIERS);
       bodies.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      bodies.frustumCulled = false;
       scene.add(bodies);
       const headGeo = new THREE.SphereGeometry(0.21, 12, 10);
       const headMat = new THREE.MeshStandardMaterial({ color: 0xd9a066 });
       heads = new THREE.InstancedMesh(headGeo, headMat, MAX_SOLDIERS);
       heads.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      heads.frustumCulled = false;
       scene.add(heads);
 
       // --- Anillo de seleccion (una sola malla, se mueve a la escuadra) ---
+      // Geometria en pixeles de pantalla (radio 30-36 px): antes era
+      // 11-13,5 m, es decir ~1 px a zoom 13,5, invisible aunque la
+      // seleccion funcionara.
       selectionRing = new THREE.Mesh(
-        new THREE.RingGeometry(11, 13.5, 48),
+        new THREE.RingGeometry(
+          UNIT_VISUAL_PX.selectionRadius - 4,
+          UNIT_VISUAL_PX.selectionRadius,
+          48,
+        ),
         new THREE.MeshBasicMaterial({
           color: 0xffffff,
           transparent: true,
@@ -305,6 +321,7 @@ export function createWorldLayer(
         }),
       );
       selectionRing.visible = false;
+      selectionRing.frustumCulled = false;
       scene.add(selectionRing);
     },
 
@@ -314,12 +331,17 @@ export function createWorldLayer(
       const selectedId = getSelectedId();
       const zoom = map.getZoom();
 
-      // Animacion de la baliza.
+      // Animacion de la baliza. A zoom lejano se exagera x2-4: el haz de
+      // 90 m son solo 9 px a zoom 13,5, asi que sin esto tampoco se ve.
       const gem = marker.children[0];
       gem.rotation.y = now * 0.8;
       gem.rotation.x = now * 0.3;
       const pulse = 1 + 0.12 * Math.sin(now * 2);
       ring.scale.set(pulse, pulse, 1);
+      const beaconMerc = MercatorCoordinate.fromLngLat(SENTMENAT, 0);
+      const beaconFactor = Math.min(4, Math.max(1, Math.pow(2, 15 - zoom)));
+      const beaconScale = beaconMerc.meterInMercatorCoordinateUnits() * beaconFactor;
+      marker.scale.set(beaconScale, beaconScale, beaconScale);
 
       // --- LOD por zoom ---------------------------------------------------
       const showIcons = zoom < BALANCE.lod.iconMaxZoom;
@@ -343,17 +365,19 @@ export function createWorldLayer(
         let pg = propVisuals.get(prop.id);
         if (!pg) {
           pg = buildPropVisual(prop, identity);
+          pg.traverse((o) => { o.frustumCulled = false; });
           scene.add(pg);
           propVisuals.set(prop.id, pg);
         }
         const pmerc = MercatorCoordinate.fromLngLat(prop.pos, 0);
         const pscale = pmerc.meterInMercatorCoordinateUnits();
+        const propFactor = propScaleFactor(zoom, prop.pos[1]);
         pg.visible = showProps;
         pg.position.set(pmerc.x, pmerc.y, 0);
-        pg.scale.set(pscale * prop.scale, pscale * prop.scale, pscale * prop.scale);
+        pg.scale.set(pscale * prop.scale * propFactor, pscale * prop.scale * propFactor, pscale * prop.scale * propFactor);
         pg.rotation.z = -prop.rotation;
         if (prop.state === 'construyendo') {
-          pg.scale.z = pscale * prop.scale * (0.3 + 0.7 * prop.progress);
+          pg.scale.z = pscale * prop.scale * propFactor * (0.3 + 0.7 * prop.progress);
         }
       }
 
@@ -369,11 +393,12 @@ export function createWorldLayer(
               transparent: true,
             }),
           );
+          icon.frustumCulled = false;
           scene.add(icon);
 
           const formation = new THREE.Group();
           const disc = new THREE.Mesh(
-            new THREE.CircleGeometry(8, 32),
+            new THREE.CircleGeometry(UNIT_VISUAL_PX.formationRadius, 32),
             new THREE.MeshBasicMaterial({
               color,
               transparent: true,
@@ -385,7 +410,7 @@ export function createWorldLayer(
           disc.position.set(0, 0, 0.3);
           formation.add(disc);
           const ringMesh = new THREE.Mesh(
-            new THREE.RingGeometry(8, 10, 48),
+            new THREE.RingGeometry(UNIT_VISUAL_PX.formationRadius, UNIT_VISUAL_PX.formationRadius + 4, 48),
             new THREE.MeshBasicMaterial({
               color,
               transparent: true,
@@ -396,9 +421,9 @@ export function createWorldLayer(
           );
           ringMesh.position.set(0, 0, 0.4);
           formation.add(ringMesh);
-          for (const [along, side] of FORMATION_OFFSETS.slice(0, squad.soldiers.length)) {
+          for (const [along, side] of FORMATION_OFFSETS_PX.slice(0, squad.soldiers.length)) {
             const dot = new THREE.Mesh(
-              new THREE.CircleGeometry(1.1, 16),
+              new THREE.CircleGeometry(UNIT_VISUAL_PX.formationDotRadius, 16),
               new THREE.MeshBasicMaterial({
                 color,
                 transparent: true,
@@ -410,6 +435,10 @@ export function createWorldLayer(
             dot.position.set(side, along, 0.5);
             formation.add(dot);
           }
+          // Sin esto, three.js podria descartar el grupo por su
+          // bounding sphere en el origen Mercator (igual que pasaba con
+          // el InstancedMesh de los soldados).
+          formation.traverse((o) => { o.frustumCulled = false; });
           scene.add(formation);
           vis = { icon, formation, color, count: squad.soldiers.length };
           visuals.set(squad.id, vis);
@@ -428,9 +457,9 @@ export function createWorldLayer(
             const child = vis.formation.children[2];
             vis.formation.remove(child);
           }
-          for (const [along, side] of FORMATION_OFFSETS.slice(0, squad.soldiers.length)) {
+          for (const [along, side] of FORMATION_OFFSETS_PX.slice(0, squad.soldiers.length)) {
             const dot = new THREE.Mesh(
-              new THREE.CircleGeometry(1.1, 16),
+              new THREE.CircleGeometry(UNIT_VISUAL_PX.formationDotRadius, 16),
               new THREE.MeshBasicMaterial({
                 color: vis.color,
                 transparent: true,
@@ -447,39 +476,53 @@ export function createWorldLayer(
         const merc = MercatorCoordinate.fromLngLat(squad.pos, 0);
         const scale = merc.meterInMercatorCoordinateUnits();
 
-        // Icono (lejos): flotando a 35 m sobre la escuadra.
+        // Icono (lejos): 56 px de pantalla flotando a 44 px de altura.
+        // Antes era 70 m = 1,2 px a zoom 11 y 7 px a zoom 13,5.
+        const squadMpp = metersPerPixel(zoom, squad.pos[1]);
+        const pxMerc = squadMpp * scale; // 1 px de pantalla, en unidades Mercator
         vis.icon.visible = showIcons;
         if (showIcons) {
-          vis.icon.position.set(merc.x, merc.y, 35 * scale);
-          vis.icon.scale.set(70 * scale, 70 * scale, 1);
+          vis.icon.position.set(merc.x, merc.y, pxToMeters(UNIT_VISUAL_PX.iconHeight, zoom, squad.pos[1]) * scale);
+          const iconSize = pxToMeters(UNIT_VISUAL_PX.iconDiameter, zoom, squad.pos[1]) * scale;
+          vis.icon.scale.set(iconSize, iconSize, 1);
         }
 
-        // Marcador de formacion (medio).
+        // Marcador de formacion (medio): el grupo usa 1 unidad local =
+        // 1 px de pantalla, asi el disco mide 60 px de diametro a
+        // cualquier zoom. Antes el disco era de 16 m = 1,6 px a zoom 13,5.
         vis.formation.visible = showFormation;
         if (showFormation) {
           vis.formation.position.set(merc.x, merc.y, merc.z);
-          vis.formation.scale.set(scale, scale, scale);
+          vis.formation.scale.set(pxMerc, pxMerc, pxMerc);
         }
 
         // Munecos 3D (cerca): un soldado por instancia, en formacion
-        // orientada segun el rumbo de la escuadra.
+        // orientada segun el rumbo de la escuadra. Altura en pantalla
+        // ~26 px (antes 1,5 m reales = 0,15 px a zoom 13,5 y 2,4 px a
+        // zoom 17,5). La capsula de three.js tiene su eje en Y, pero en
+        // Mercator lo vertical es Z: sin girarla 90 grados el muneco
+        // quedaba tumbado en horizontal.
         const forwardX = Math.sin(squad.heading);
         const forwardY = Math.cos(squad.heading);
         const rightX = Math.cos(squad.heading);
         const rightY = -Math.sin(squad.heading);
+        const heightM = soldierHeightM(zoom, squad.pos[1]);
+        const instScale = (heightM / 1.47) * scale;
+        const qStand = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+        const qHeading = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -squad.heading);
+        tmpQuat.copy(qHeading).multiply(qStand);
         for (let i = 0; i < squad.soldiers.length; i++) {
-          const [along, side] = FORMATION_OFFSETS[i % FORMATION_OFFSETS.length];
-          const dx = (forwardX * along + rightX * side) * scale;
-          const dy = (forwardY * along + rightY * side) * scale;
+          const [alongPx, sidePx] = FORMATION_OFFSETS_PX[i % FORMATION_OFFSETS_PX.length];
+          const dx = (forwardX * alongPx + rightX * sidePx) * pxMerc;
+          const dy = (forwardY * alongPx + rightY * sidePx) * pxMerc;
           tmpColor.set(squad.color).multiplyScalar(0.55);
           if (showSoldiers) {
-            tmpPos.set(merc.x + dx, merc.y + dy, 0.75 * scale);
-            tmpQuat.identity();
-            tmpScale.set(scale, scale, scale);
+            tmpPos.set(merc.x + dx, merc.y + dy, (heightM / 2) * scale);
+            tmpScale.set(instScale, instScale, instScale);
             tmpMatrix.compose(tmpPos, tmpQuat, tmpScale);
             bodies.setMatrixAt(soldierIndex, tmpMatrix);
             bodies.setColorAt(soldierIndex, tmpColor);
-            tmpPos.set(merc.x + dx, merc.y + dy, 1.6 * scale);
+            tmpPos.set(merc.x + dx, merc.y + dy, heightM * 0.92 * scale);
             tmpMatrix.compose(tmpPos, tmpQuat, tmpScale);
             heads.setMatrixAt(soldierIndex, tmpMatrix);
           }
@@ -513,6 +556,7 @@ export function createWorldLayer(
           );
           cabin.position.set(0, -0.4, 1.6);
           vg.add(cabin);
+          vg.traverse((o) => { o.frustumCulled = false; });
           scene.add(vg);
           vehicleVisuals.set(vehicle.id, vg);
         }
@@ -522,9 +566,10 @@ export function createWorldLayer(
           : vehicle.depot;
         const vmerc = MercatorCoordinate.fromLngLat(vpos, 0);
         const vscale = vmerc.meterInMercatorCoordinateUnits();
+        const vFactor = vehicleScaleFactor(zoom, vpos[1]);
         vg.visible = showVehicles;
         vg.position.set(vmerc.x, vmerc.y, 0);
-        vg.scale.set(vscale, vscale, vscale);
+        vg.scale.set(vscale * vFactor, vscale * vFactor, vscale * vFactor);
         vg.rotation.z = squadOfVehicle ? -squadOfVehicle.heading : 0;
       }
 
@@ -534,9 +579,10 @@ export function createWorldLayer(
         const merc = MercatorCoordinate.fromLngLat(selected.pos, 0);
         const scale = merc.meterInMercatorCoordinateUnits();
         selectionRing.visible = true;
-        selectionRing.position.set(merc.x, merc.y, 0.6 * scale);
+        selectionRing.position.set(merc.x, merc.y, pxToMeters(1, zoom, selected.pos[1]) * scale);
         const selPulse = 1 + 0.06 * Math.sin(now * 3);
-        selectionRing.scale.set(scale * selPulse, scale * selPulse, 1);
+        const selPx = metersPerPixel(zoom, selected.pos[1]) * scale * selPulse;
+        selectionRing.scale.set(selPx, selPx, 1);
       } else {
         selectionRing.visible = false;
       }
