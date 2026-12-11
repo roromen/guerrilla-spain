@@ -4,15 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#0d1117" />
-    <meta name="description" content="GUERRILLA SPAIN - juego tactico de guerrilla sobre el mapa real de Espana. Fases 4 y 5: identidad, construccion y economia." />
+    <meta name="description" content="GUERRILLA SPAIN - juego tactico de guerrilla sobre el mapa real de Espana. Fases 6 y 7: niebla de guerra, observadores, espias, policia y alerta." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon-192.svg" />
     <link rel="apple-touch-icon" href="./icon-192.svg" />
-    <title>GUERRILLA SPAIN — Fases 4 y 5: Identidad y economía</title>
-    <script type="module" crossorigin src="./assets/index-Cp7YH4uq.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-CYcrSkgy.css">
+    <title>GUERRILLA SPAIN — Fases 6 y 7: Niebla de guerra y enemigo</title>
+    <script type="module" crossorigin src="./assets/index-D5zp9_Ns.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-gpz4owQM.css">
   </head>
   <body>
     <!-- Menú principal: lo primero que se ve al abrir el juego. -->
@@ -36,7 +36,7 @@
       <div class="brand">
         <canvas id="hud-flag" width="48" height="32" aria-label="Bandera"></canvas>
         <span class="brand-name" id="hud-guerrilla-name">GUERRILLA SPAIN</span>
-        <span class="phase-badge">Fase 4+5 · Identidad y economía</span>
+        <span class="phase-badge">Fase 6+7 · Niebla de guerra y enemigo</span>
       </div>
       <div class="hud-stat" id="hud-supplies" title="Suministros guardados en tus almacenes">▣ 200 suministros</div>
       <div class="hud-stat" id="hud-alert" title="Nivel de alerta enemiga (Fase 7)">⚠ Alerta 0 · Calma</div>
@@ -64,7 +64,11 @@
       <button id="btn-supplies" type="button">▣ Suministros</button>
       <button id="btn-org" type="button" title="Organización (tecla O)">☰ Organización</button>
       <button id="btn-recruit" type="button">＋ Reclutar</button>
+      <button id="btn-enemy" type="button" title="Enemigo, alerta y niebla de guerra">👮 Enemigo</button>
     </nav>
+
+    <!-- Avisos de eventos (Fase 6): toasts que aparecen y desaparecen. -->
+    <div id="toasts" aria-live="polite"></div>
 
     <aside id="org-panel" class="game-panel" hidden aria-label="Organización de la guerrilla">
       <div class="panel-head">
@@ -174,6 +178,36 @@
       <div id="recruit-queue"></div>
     </aside>
 
+    <!-- Panel de enemigo, alerta y niebla de guerra (Fases 6 y 7). -->
+    <aside id="enemy-panel" class="game-panel" hidden aria-label="Enemigo y niebla de guerra">
+      <div class="panel-head">
+        <strong>Enemigo y niebla de guerra</strong>
+        <button id="enemy-close" type="button" aria-label="Cerrar enemigo">✕</button>
+      </div>
+      <p class="panel-help">El mapa empieza oculto salvo Sentmenat. Solo ves lo que ven tus escuadras, observadores y edificios. La policía patrulla y reacciona a lo que ve: si sube la alerta, investiga, pide refuerzos y asalta tus checkpoints.</p>
+      <div id="enemy-alert"></div>
+      <div class="org-section"><strong>👁 Observadores y espías</strong></div>
+      <p class="panel-help">Observador: 2 soldados de una escuadra (debe quedarle al menos 3), 2 h de despliegue, visión de 1.500 m. Espía: un soldado con rol espía que se infiltra 12 h en una ciudad y la desbloquea entera; si lo descubren, sube la alerta.</p>
+      <div class="field-row">
+        <label class="field">Escuadra
+          <select id="fog-squad"></select>
+        </label>
+        <label class="field">Ciudad para infiltrar
+          <select id="fog-zone"></select>
+        </label>
+      </div>
+      <div class="panel-actions">
+        <button id="btn-deploy-observer" type="button">👁 Desplegar observador aquí</button>
+        <button id="btn-infiltrate-spy" type="button">🕵 Infiltrar espía en la ciudad</button>
+      </div>
+      <div class="panel-msg" id="fog-msg"></div>
+      <div id="fog-lists"></div>
+      <div class="org-section"><strong>👮 Unidades enemigas vistas</strong></div>
+      <div id="enemy-units"></div>
+      <div class="org-section"><strong>🕰 Últimos datos conocidos</strong></div>
+      <div id="enemy-ghosts"></div>
+    </aside>
+
     <!-- Panel de configuración (Fases 4+5). -->
     <aside id="settings-panel" class="game-panel" hidden aria-label="Configuración">
       <div class="panel-head">
@@ -205,6 +239,15 @@
         </select>
       </label>
       <label class="field check"><input id="set-help" type="checkbox" checked /> Mostrar textos de ayuda</label>
+      <label class="field">Dificultad enemiga (Fase 7)
+        <select id="set-difficulty">
+          <option value="facil">Fácil (menos patrullas, reacción lenta)</option>
+          <option value="normal">Normal</option>
+          <option value="dificil">Difícil (más patrullas, reacción rápida)</option>
+        </select>
+      </label>
+      <label class="field check"><input id="set-fog" type="checkbox" checked /> Niebla de guerra (Fase 6)</label>
+      <p class="panel-help">La dificultad se aplica al crear una partida nueva (Restablecer partida). La niebla se puede quitar en cualquier momento: sin ella se ve todo el mapa.</p>
       <div class="panel-actions">
         <button id="set-save" type="button" class="primary-btn">Guardar ajustes</button>
         <button id="set-reset" type="button">Restablecer partida</button>
@@ -224,7 +267,7 @@
         <p><strong>2. Acerca para ver los muñecos.</strong> Pellizca o usa + hasta zoom 16 o más: ahí se ven los 5 muñecos de cada escuadra. Si solo ves el mapa, acerca más: a zoom 13 se ven los discos, no los muñecos.</p>
         <p><strong>3. Seleccionar y mover.</strong> Toca una escuadra (su disco o sus muñecos): se marca con un anillo blanco y se abre el panel con su nombre, soldados, estado y ETA. Con ella seleccionada, toca el mapa para marcar el destino, mira la ruta y el ETA y pulsa "Confirmar ruta". En PC, clic derecho mueve directamente.</p>
         <p><strong>4. Qué puedes hacer ya.</strong> Construir checkpoints, carteles, tiendas, almacenes y caminos nuevos (botón Construir), ponerle nombre y bandera a tu guerrilla (Identidad), ver tus suministros (Suministros) y reclutar soldados si tienes una tienda operativa (Reclutar). Organizar escuadras, roles y vehículos está en Organización.</p>
-        <p><strong>5. Qué NO hay todavía.</strong> Todavía no hay enemigo ni combate: eso llega en las Fases 7 y 8. Tampoco hay guardado: al recargar, la partida vuelve al Día 1, 08:00 en Sentmenat.</p>
+        <p><strong>5. Qué hay nuevo: niebla y policía.</strong> El mapa empieza oculto salvo Sentmenat: solo ves lo que ven tus unidades y observadores. La policía patrulla Sabadell, Terrassa y Sentmenat; si construyes checkpoints o te descubren un espía, sube la alerta y vendrán a investigar o a asaltar. En el panel Enemigo ves la alerta por zona y puedes desplegar observadores e infiltrar espías. Todavía no hay combate en vivo (llega en la Fase 8) ni guardado: al recargar, la partida vuelve al Día 1, 08:00 en Sentmenat.</p>
       </div>
     </aside>
 
@@ -245,9 +288,9 @@
     </aside>
     <footer id="notice">
       <div id="map-status" role="status">Cargando mapa…</div>
-      Prototipo Fases 4 y 5: mapa claro de España, 2 escuadras en Sentmenat,
-      identidad y bandera, construcción de props y caminos, suministros,
-      almacenes, apoyo popular y reclutamiento. Todavía no hay enemigo ni combate.
+      Fases 6 y 7: niebla de guerra con observadores y espías, policía con
+      patrullas y alerta por zona, muñecos 3D con casco y arma, toasts de
+      eventos. Todavía no hay combate en vivo ni guardado.
     </footer>
   </body>
 </html>
