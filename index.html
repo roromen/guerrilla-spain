@@ -4,24 +4,43 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#0d1117" />
-    <meta name="description" content="GUERRILLA SPAIN - juego tactico de guerrilla sobre el mapa real de Espana. Fase 3: organizacion." />
+    <meta name="description" content="GUERRILLA SPAIN - juego tactico de guerrilla sobre el mapa real de Espana. Fases 4 y 5: identidad, construccion y economia." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon-192.svg" />
     <link rel="apple-touch-icon" href="./icon-192.svg" />
-    <title>GUERRILLA SPAIN — Fase 3: Organización</title>
-    <script type="module" crossorigin src="./assets/index-C81Rz0RQ.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-CgSvN13A.css">
+    <title>GUERRILLA SPAIN — Fases 4 y 5: Identidad y economía</title>
+    <script type="module" crossorigin src="./assets/index-DzwSJstv.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CYcrSkgy.css">
   </head>
   <body>
+    <!-- Menú principal: lo primero que se ve al abrir el juego. -->
+    <div id="menu" role="dialog" aria-label="Menú principal">
+      <div class="menu-inner">
+        <canvas id="menu-flag" width="240" height="160" aria-label="Bandera de la guerrilla"></canvas>
+        <h1 class="menu-title">GUERRILLA <span>SPAIN</span></h1>
+        <p class="menu-sub" id="menu-guerrilla-name">Guerrilla de Sentmenat</p>
+        <p class="menu-motto" id="menu-guerrilla-motto">Por el pueblo, desde el pueblo</p>
+        <div class="menu-buttons">
+          <button id="btn-continue" type="button" class="menu-btn primary">▶ Continuar</button>
+          <button id="btn-new-game" type="button" class="menu-btn">＋ Nueva partida</button>
+          <button id="btn-settings" type="button" class="menu-btn">⚙ Configuración</button>
+          <button id="btn-howto" type="button" class="menu-btn">? Cómo jugar</button>
+        </div>
+        <p class="menu-foot">Juego de guerrilla en el mapa real de España. Empiezas débil en Sentmenat: organiza, construye y recluta.</p>
+      </div>
+    </div>
+
     <header id="topbar">
       <div class="brand">
-        <span class="brand-mark">◆</span>
-        <span class="brand-name">GUERRILLA SPAIN</span>
-        <span class="phase-badge">Fase 3 · Organización</span>
+        <canvas id="hud-flag" width="48" height="32" aria-label="Bandera"></canvas>
+        <span class="brand-name" id="hud-guerrilla-name">GUERRILLA SPAIN</span>
+        <span class="phase-badge">Fase 4+5 · Identidad y economía</span>
       </div>
-      <button id="btn-org" type="button" title="Organización (tecla O)">☰ Organización</button>
+      <div class="hud-stat" id="hud-supplies" title="Suministros guardados en tus almacenes">▣ 200 suministros</div>
+      <div class="hud-stat" id="hud-alert" title="Nivel de alerta enemiga (Fase 7)">⚠ Alerta 0 · Calma</div>
+      <div class="hud-stat warn" id="hud-morale" hidden title="Sin suministros: la moral y la eficacia caen">Moral baja</div>
       <div class="clock" id="game-clock" aria-live="polite">Día 1 · 08:00</div>
       <div class="speed-controls" role="group" aria-label="Velocidad del tiempo">
         <button type="button" class="speed-btn" data-speed="0" title="Pausa (se pueden dar órdenes en pausa)">⏸</button>
@@ -32,11 +51,22 @@
         <button type="button" class="speed-btn" data-speed="30" title="Velocidad x30">×30</button>
         <button type="button" class="speed-btn" data-speed="60" title="Velocidad x60">×60</button>
       </div>
+      <button id="btn-menu" type="button" title="Volver al menú principal">☰ Menú</button>
       <div class="readout" id="readout" aria-live="polite">Sentmenat · zoom 13</div>
       <button id="btn-center" type="button" title="Centrar en Sentmenat">◎ Sentmenat</button>
     </header>
     <main id="map" aria-label="Mapa tactico de Espana"></main>
-    <aside id="org-panel" hidden aria-label="Organización de la guerrilla">
+
+    <!-- Barra de acciones (abajo en móvil, también visible en PC). -->
+    <nav id="action-bar" aria-label="Acciones principales">
+      <button id="btn-build" type="button">🏗 Construir</button>
+      <button id="btn-identity" type="button">⚑ Identidad</button>
+      <button id="btn-supplies" type="button">▣ Suministros</button>
+      <button id="btn-org" type="button" title="Organización (tecla O)">☰ Organización</button>
+      <button id="btn-recruit" type="button">＋ Reclutar</button>
+    </nav>
+
+    <aside id="org-panel" class="game-panel" hidden aria-label="Organización de la guerrilla">
       <div class="panel-head">
         <strong>Organización</strong>
         <button id="org-close" type="button" aria-label="Cerrar organización">✕</button>
@@ -46,6 +76,158 @@
       <div class="org-section"><strong>Vehículos</strong></div>
       <div id="org-vehicles"></div>
     </aside>
+
+    <!-- Panel de identidad y bandera (Fase 4). -->
+    <aside id="identity-panel" class="game-panel" hidden aria-label="Identidad de la guerrilla">
+      <div class="panel-head">
+        <strong>Identidad de la guerrilla</strong>
+        <button id="identity-close" type="button" aria-label="Cerrar identidad">✕</button>
+      </div>
+      <p class="panel-help">Tu nombre y tu bandera salen en la interfaz, en los checkpoints, estandartes y carteles, y en los vehículos.</p>
+      <label class="field">Nombre de la guerrilla
+        <input id="identity-name" type="text" maxlength="40" />
+      </label>
+      <label class="field">Lema (opcional)
+        <input id="identity-motto" type="text" maxlength="80" />
+      </label>
+      <div class="field-row">
+        <label class="field">Color principal <input id="identity-primary" type="color" /></label>
+        <label class="field">Color secundario <input id="identity-secondary" type="color" /></label>
+      </div>
+      <div class="field">Bandera: dibuja a mano encima
+        <canvas id="flag-canvas" width="300" height="200"></canvas>
+        <div class="flag-tools">
+          <label>Fondo <input id="flag-bg" type="color" /></label>
+          <label>Franjas
+            <select id="flag-stripes">
+              <option value="ninguna">Ninguna</option>
+              <option value="horizontal">Horizontal</option>
+              <option value="vertical">Vertical</option>
+            </select>
+          </label>
+          <label>Color franja <input id="flag-stripe-color" type="color" /></label>
+          <label>Forma
+            <select id="flag-shape">
+              <option value="ninguna">Ninguna</option>
+              <option value="circulo">Círculo</option>
+              <option value="estrella">Estrella</option>
+              <option value="cruz">Cruz</option>
+            </select>
+          </label>
+          <label>Color forma <input id="flag-shape-color" type="color" /></label>
+          <label>Trazo <input id="flag-stroke-color" type="color" value="#f8f4f0" /></label>
+          <button id="flag-clear-strokes" type="button">Borrar trazos</button>
+        </div>
+      </div>
+      <div class="panel-actions">
+        <button id="identity-save" type="button" class="primary-btn">Guardar identidad</button>
+      </div>
+      <div class="panel-msg" id="identity-msg"></div>
+    </aside>
+
+    <!-- Panel de construcción (Fase 4). -->
+    <aside id="build-panel" class="game-panel" hidden aria-label="Construcción">
+      <div class="panel-head">
+        <strong>Construcción</strong>
+        <button id="build-close" type="button" aria-label="Cerrar construcción">✕</button>
+      </div>
+      <p class="panel-help">Elige un prop, toca el mapa para colocarlo en el punto exacto y confirma. Los ingenieros construyen un 25 % más rápido cada uno (hasta 4).</p>
+      <div id="build-list"></div>
+      <div class="field-row">
+        <label class="field">Giro <input id="build-rotation" type="range" min="0" max="360" value="0" /> <span id="build-rotation-label">0°</span></label>
+        <label class="field">Tamaño <input id="build-scale" type="range" min="0.5" max="2" step="0.1" value="1" /> <span id="build-scale-label">1,0×</span></label>
+      </div>
+      <div class="panel-actions">
+        <button id="btn-road-mode" type="button">🛣 Trazar camino nuevo</button>
+        <button id="btn-build-cancel" type="button">Cancelar modo construcción</button>
+      </div>
+      <div class="panel-msg" id="build-msg">Toca un prop de la lista para empezar a construir.</div>
+      <div class="org-section"><strong>Construido</strong></div>
+      <div id="build-built"></div>
+    </aside>
+
+    <!-- Panel de suministros, almacenes y apoyo (Fase 5). -->
+    <aside id="supplies-panel" class="game-panel" hidden aria-label="Suministros">
+      <div class="panel-head">
+        <strong>Suministros</strong>
+        <button id="supplies-close" type="button" aria-label="Cerrar suministros">✕</button>
+      </div>
+      <p class="panel-help">Un solo recurso. Las donaciones llegan según el apoyo de Sentmenat; el mantenimiento se cobra cada día de juego. Si te quedas a cero, cae la moral.</p>
+      <div id="supplies-body"></div>
+      <div class="org-section"><strong>Precios</strong></div>
+      <div id="supplies-prices"></div>
+      <div class="org-section"><strong>Apoyo popular por zona</strong></div>
+      <div id="support-body"></div>
+      <div class="org-section"><strong>Comprar vehículo</strong></div>
+      <div id="buy-vehicle"></div>
+    </aside>
+
+    <!-- Panel de reclutamiento (Fase 5). -->
+    <aside id="recruit-panel" class="game-panel" hidden aria-label="Reclutamiento">
+      <div class="panel-head">
+        <strong>Reclutamiento</strong>
+        <button id="recruit-close" type="button" aria-label="Cerrar reclutamiento">✕</button>
+      </div>
+      <p class="panel-help">Necesitas una tienda/oficina de reclutamiento operativa. Cada recluta cuesta suministros y tarda horas de juego; cuanto más apoyo popular, más rápido llegan (eso se nota en la cola).</p>
+      <div id="recruit-body"></div>
+      <div class="org-section"><strong>En cola</strong></div>
+      <div id="recruit-queue"></div>
+    </aside>
+
+    <!-- Panel de configuración (Fases 4+5). -->
+    <aside id="settings-panel" class="game-panel" hidden aria-label="Configuración">
+      <div class="panel-head">
+        <strong>Configuración</strong>
+        <button id="settings-close" type="button" aria-label="Cerrar configuración">✕</button>
+      </div>
+      <label class="field">Velocidad por defecto
+        <select id="set-speed">
+          <option value="0">Pausa</option>
+          <option value="1">×1</option>
+          <option value="2">×2</option>
+          <option value="5">×5</option>
+          <option value="10">×10</option>
+          <option value="30">×30</option>
+          <option value="60">×60</option>
+        </select>
+      </label>
+      <label class="field">Volumen (el sonido llega en la Fase 9)
+        <input id="set-volume" type="range" min="0" max="100" value="70" /> <span id="set-volume-label">70 %</span>
+      </label>
+      <label class="field">Idioma
+        <select id="set-language"><option value="es">Español</option></select>
+      </label>
+      <label class="field">Calidad de gráficos / detalle 3D
+        <select id="set-quality">
+          <option value="bajo">Baja (muñecos solo muy de cerca)</option>
+          <option value="medio">Media</option>
+          <option value="alto">Alta (muñecos desde más lejos)</option>
+        </select>
+      </label>
+      <label class="field check"><input id="set-help" type="checkbox" checked /> Mostrar textos de ayuda</label>
+      <div class="panel-actions">
+        <button id="set-save" type="button" class="primary-btn">Guardar ajustes</button>
+        <button id="set-reset" type="button">Restablecer partida</button>
+      </div>
+      <div class="panel-msg" id="settings-msg"></div>
+    </aside>
+
+    <!-- Panel de cómo jugar. -->
+    <aside id="howto-panel" class="game-panel" hidden aria-label="Cómo jugar">
+      <div class="panel-head">
+        <strong>Cómo jugar</strong>
+        <button id="howto-close" type="button" aria-label="Cerrar cómo jugar">✕</button>
+      </div>
+      <div class="howto-body">
+        <p><strong>Objetivo:</strong> empieza débil en Sentmenat y haz crecer tu guerrilla: construye, recluta, consigue suministros y gana apoyo popular.</p>
+        <p><strong>Mover:</strong> toca una escuadra, toca el mapa para marcar el destino, mira la ruta y el ETA y confirma. Clic derecho en PC mueve directamente. Shift + clic (o modo Waypoint) añade puntos intermedios.</p>
+        <p><strong>Construir:</strong> en Construir, elige un prop y colócalo tocando el mapa. También puedes trazar caminos nuevos entre dos puntos: las unidades los usan como ruta local.</p>
+        <p><strong>Reclutar:</strong> construye una tienda de reclutamiento y recluta soldados desde ella.</p>
+        <p><strong>Tiempo:</strong> pausa y velocidades ×1 a ×60 arriba. Un día de juego dura 5 horas reales a ×1.</p>
+        <p><strong>Organización:</strong> botón Organización (o tecla O): jerarquía, roles, rangos, plantillas y vehículos.</p>
+      </div>
+    </aside>
+
     <aside id="unit-panel" hidden aria-label="Unidad seleccionada">
       <div class="panel-head">
         <strong id="panel-name">Escuadra</strong>
@@ -57,16 +239,15 @@
         <button id="btn-waypoint" type="button" aria-pressed="false">＋ Waypoint</button>
         <button id="btn-confirm" type="button" disabled>Confirmar ruta</button>
         <button id="btn-cancel-route" type="button" disabled>Cancelar ruta</button>
+        <button id="btn-resupply" type="button">▣ Reabastecer</button>
       </div>
       <div class="panel-hint" id="panel-hint">Toca una escuadra para seleccionarla. Con una escuadra seleccionada, toca el mapa para marcar el destino y confirma la ruta.</div>
     </aside>
     <footer id="notice">
       <div id="map-status" role="status">Cargando mapa…</div>
-      Prototipo Fase 3: mapa claro de España (zonas verdes y agua azules),
-      edificios extruidos, 2 escuadras en Sentmenat con movimiento por
-      carreteras reales (OSRM) y tiempo de juego. Nuevo: organización
-      completa con jerarquía, roles, rangos y vehículos. Todavía no hay
-      combate ni economía.
+      Prototipo Fases 4 y 5: mapa claro de España, 2 escuadras en Sentmenat,
+      identidad y bandera, construcción de props y caminos, suministros,
+      almacenes, apoyo popular y reclutamiento. Todavía no hay enemigo ni combate.
     </footer>
   </body>
 </html>
