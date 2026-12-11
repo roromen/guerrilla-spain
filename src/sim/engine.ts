@@ -22,6 +22,16 @@ import {
   type LngLat,
 } from './geo';
 import type { RouteLeg } from './routing';
+import { defaultIdentity, type Identity } from './identity';
+import {
+  chargeUpkeep,
+  economyStep,
+  type PlayerRoad,
+  type Prop,
+  type RecruitJob,
+  type Warehouse,
+  type Zone,
+} from './economy';
 
 export type SoldierRole = (typeof BALANCE.roles)[number];
 export type Rank = RankId;
@@ -47,6 +57,8 @@ export interface Squad {
   vehicleId: string | null;
   /** Nodo de peloton al que pertenece (jerarquia de organizacion). */
   parentId: string | null;
+  /** Suministros que lleva encima la escuadra (max. squadCarryMax). */
+  supplies: number;
   /** Posicion actual [lng, lat]. */
   pos: LngLat;
   /** Rumbo actual en radianes (0 = norte). */
@@ -85,6 +97,9 @@ export interface Vehicle {
   seats: Array<{ soldierId: string; seat: Seat }>;
   /** Posicion de aparcamiento cuando no esta asignado. */
   depot: LngLat;
+  /** true si el vehiculo se compro con suministros (desbloquea el
+   *  blindado aunque su tipo siga bloqueado en general). */
+  unlocked?: boolean;
 }
 
 export interface GameState {
@@ -92,6 +107,16 @@ export interface GameState {
   squads: Squad[];
   org: OrgNode[];
   vehicles: Vehicle[];
+  // --- Identidad y economia (Fases 4 y 5) ---------------------------------
+  identity: Identity;
+  warehouses: Warehouse[];
+  props: Prop[];
+  roads: PlayerRoad[];
+  zones: Zone[];
+  recruitQueue: RecruitJob[];
+  /** true si no quedan suministros o no se pudo pagar el mantenimiento:
+   *  la moral y la eficacia caen (el combate lo usara en la Fase 8). */
+  moraleLow: boolean;
 }
 
 function makeSoldier(
@@ -138,6 +163,7 @@ export function createInitialState(): GameState {
       leaderId: 'alfa-s1',
       vehicleId: null,
       parentId: 'peloton-1',
+      supplies: BALANCE.economy.squadCarryMax,
       pos: [2.137, 41.61],
       heading: 0,
       state: 'idle',
@@ -153,6 +179,7 @@ export function createInitialState(): GameState {
       leaderId: 'bravo-s1',
       vehicleId: null,
       parentId: 'peloton-1',
+      supplies: BALANCE.economy.squadCarryMax,
       pos: [2.1445, 41.6062],
       heading: 0,
       state: 'idle',
@@ -189,6 +216,24 @@ export function createInitialState(): GameState {
         depot: [2.139, 41.6085],
       },
     ],
+    // Fases 4 y 5: identidad provisional (editable en el panel), un
+    // almacen inicial en Sentmenat con los suministros de inicio, las
+    // zonas con su apoyo popular y nada construido todavia.
+    identity: defaultIdentity(),
+    warehouses: [
+      {
+        id: 'wh-sentmenat',
+        name: 'Almacén de Sentmenat',
+        pos: [2.136, 41.6095],
+        capacity: BALANCE.economy.warehouseCapacity,
+        stored: BALANCE.economy.startingSupplies,
+      },
+    ],
+    props: [],
+    roads: [],
+    zones: BALANCE.zones.map((z) => ({ ...z, pos: [...z.pos] as LngLat })),
+    recruitQueue: [],
+    moraleLow: false,
   };
 }
 
@@ -204,9 +249,12 @@ export function squadVehicle(state: GameState, squad: Squad): Vehicle | undefine
 export function effectiveSpeedKmh(
   state: GameState,
   squad: Squad,
-  kind: 'carretera' | 'campo',
+  kind: 'carretera' | 'campo' | 'camino',
 ): number {
   const vehicle = squadVehicle(state, squad);
+  if (kind === 'camino') {
+    return vehicle ? BALANCE.roads.vehicleKmh : BALANCE.roads.walkKmh;
+  }
   if (vehicle) {
     const spec = BALANCE.vehicles[vehicle.type];
     return kind === 'carretera' ? spec.roadKmh : spec.offRoadKmh;
@@ -277,7 +325,12 @@ export function advance(state: GameState, gameSeconds: number): void {
 }
 
 function stepSim(state: GameState, stepGameSeconds: number): void {
+  const dayBefore = state.clock.day;
   state.clock.advance(stepGameSeconds);
+  // Economia (Fases 4 y 5): construccion, reclutas, donaciones y apoyo.
+  economyStep(state, stepGameSeconds / 3600);
+  // Mantenimiento diario: se cobra al cambiar de dia de juego.
+  if (state.clock.day !== dayBefore) chargeUpkeep(state);
   for (const squad of state.squads) {
     if (squad.state !== 'moving' || !squad.route) continue;
     let stepLeft = stepGameSeconds;

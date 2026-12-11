@@ -40,18 +40,34 @@ import {
 import { getRoute, routeSummary, type RouteLeg } from './sim/routing';
 import { formatDistance, formatGameDuration } from './sim/time';
 import { haversineM, pointAtDistance, type LngLat } from './sim/geo';
+import { drawFlag, type FlagSpec, type FlagStroke } from './sim/identity';
+import {
+  assignGarrison,
+  buyVehicle,
+  destroyProp,
+  recruitSoldier,
+  repairProp,
+  resupplySquad,
+  routeViaPlayerRoad,
+  startProp,
+  startRoad,
+  totalSupplies,
+  type PropType,
+} from './sim/economy';
+import { loadSettings, saveSettings, type GameSettings } from './sim/settings';
 
 setWorkerUrl(workerUrl);
 
 // ---------------------------------------------------------------------------
-// GUERRILLA SPAIN - Fase 3: organizacion militar
-// Mapa claro de la Fase 3 (zonas verdes y agua azules, ya no todo negro) +
-// simulacion con tick fijo, tiempo de juego, 2 escuadras en Sentmenat con
-// LOD 3D, seleccion y movimiento por carreteras reales (OSRM, con plan B
-// local). Nuevo en esta fase: jerarquia editable (mando > brigada >
-// peloton > escuadra), roles y rangos por soldado, plantillas, vehiculos
-// con asientos y pantalla de organizacion. Sin combate, sin economia,
-// sin niebla: eso llega en fases posteriores.
+// GUERRILLA SPAIN - Fases 4 y 5: identidad, construccion y economia
+// Mapa claro (zonas verdes y agua azules) + simulacion con tick fijo,
+// tiempo de juego, 2 escuadras en Sentmenat con LOD 3D, seleccion y
+// movimiento por carreteras reales (OSRM, con plan B local), jerarquia
+// editable, roles, rangos, plantillas y vehiculos con asientos.
+// Nuevo en Fases 4 y 5: menu principal de juego, configuracion,
+// identidad y editor de bandera, modo construccion (props y caminos
+// nuevos), suministros con almacenes, apoyo popular y reclutamiento.
+// Sin combate ni enemigo: eso llega en las Fases 7 y 8.
 // ---------------------------------------------------------------------------
 
 // Estilo vectorial gratuito, sin clave: OpenFreeMap "liberty" (claro:
@@ -67,7 +83,9 @@ const START_CENTER: [number, number] = SENTMENAT;
 const START_ZOOM = 13.5;
 
 // --- Estado del juego (simulacion, separada del render) --------------------
-const state: GameState = createInitialState();
+// `let` y no `const`: "Nueva partida" vuelve a crear el estado desde cero.
+let state: GameState = createInitialState();
+let settings: GameSettings = loadSettings();
 let selectedId: string | null = null;
 /** Destinos pendientes de confirmar (waypoints), en orden. */
 let pendingWaypoints: LngLat[] = [];
@@ -78,6 +96,11 @@ let pendingComputing = false;
 /** Modo "anadir waypoint" (movil): los toques anaden waypoints en vez de
  *  sustituir el destino. En PC lo mismo se hace con Shift + clic. */
 let waypointMode = false;
+/** Modo construccion (Fase 4): el prop elegido que se va a colocar. */
+let buildType: PropType | null = null;
+/** Modo camino nuevo: puntos del trazado en curso. */
+let roadMode = false;
+let roadDraft: LngLat[] = [];
 
 const selectedSquad = (): Squad | null =>
   state.squads.find((s) => s.id === selectedId) ?? null;
@@ -144,6 +167,8 @@ function addMapExtras(): void {
           () => state.squads,
           () => selectedId,
           () => state.vehicles,
+          () => state.props,
+          () => state.identity,
         ),
       );
     }
@@ -155,6 +180,11 @@ function addMapExtras(): void {
     addRouteLayers();
   } catch (err) {
     console.error('[GUERRILLA SPAIN] No se pudo anadir las lineas de ruta:', err);
+  }
+  try {
+    addPlayerRoadLayers();
+  } catch (err) {
+    console.error('[GUERRILLA SPAIN] No se pudo anadir las lineas de caminos propios:', err);
   }
 }
 
@@ -359,6 +389,83 @@ function refreshRouteLines(): void {
   }
 }
 
+// --- Caminos nuevos del jugador (Fase 4): linea en el mapa ----------------
+// Los caminos propios se dibujan con una capa GeoJSON propia: solidos
+// cuando estan operativos, discontinuos mientras se construyen. Son
+// rutas locales del juego, no de OSRM.
+function addPlayerRoadLayers(): void {
+  if (!map.getSource('player-roads')) {
+    map.addSource('player-roads', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+    map.addLayer({
+      id: 'player-roads',
+      type: 'line',
+      source: 'player-roads',
+      paint: {
+        'line-color': '#f59e0b',
+        'line-width': 4,
+        'line-opacity': 0.9,
+        'line-dasharray': [1, 0],
+      },
+    });
+  }
+  if (!map.getSource('road-draft')) {
+    map.addSource('road-draft', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+    map.addLayer({
+      id: 'road-draft',
+      type: 'line',
+      source: 'road-draft',
+      paint: {
+        'line-color': '#ffffff',
+        'line-width': 3,
+        'line-dasharray': [2, 1.5],
+        'line-opacity': 0.9,
+      },
+    });
+  }
+}
+
+function refreshPlayerRoads(): void {
+  const src = map.getSource('player-roads') as
+    | { setData: (data: unknown) => void }
+    | undefined;
+  if (src) {
+    src.setData({
+      type: 'FeatureCollection',
+      features: state.roads
+        .filter((r) => r.state !== 'destruido')
+        .map((r) => ({
+          type: 'Feature' as const,
+          properties: {},
+          geometry: { type: 'LineString' as const, coordinates: r.points },
+        })),
+    });
+  }
+  const draft = map.getSource('road-draft') as
+    | { setData: (data: unknown) => void }
+    | undefined;
+  if (draft) {
+    draft.setData({
+      type: 'FeatureCollection',
+      features:
+        roadDraft.length > 1
+          ? [
+              {
+                type: 'Feature',
+                properties: {},
+                geometry: { type: 'LineString', coordinates: roadDraft },
+              },
+            ]
+          : [],
+    });
+  }
+}
+
 // --- Seleccion y ordenes ----------------------------------------------------
 function selectSquad(id: string | null): void {
   selectedId = id;
@@ -382,6 +489,29 @@ async function computePreview(autoConfirm: boolean): Promise<void> {
   pendingComputing = true;
   updatePanel();
   const requestId = pendingWaypoints.join('|');
+  // Primero, camino propio: si origen y destino estan sobre el mismo
+  // camino construido por el jugador, se usa esa ruta local (sin OSRM).
+  if (pendingWaypoints.length === 1) {
+    const own = routeViaPlayerRoad(state, squad.pos, pendingWaypoints[0]);
+    if (own) {
+      const vehicle = state.vehicles.find((v) => v.id === squad.vehicleId);
+      const kmh = vehicle ? BALANCE.roads.vehicleKmh : BALANCE.roads.walkKmh;
+      pendingLegs = [
+        {
+          points: own.points,
+          distanceM: own.distanceM,
+          durationGameS: own.distanceM / ((kmh * 1000) / 3600),
+          kind: 'camino',
+          source: 'propio',
+        },
+      ];
+      pendingComputing = false;
+      refreshRouteLines();
+      updatePanel();
+      if (autoConfirm) confirmRoute();
+      return;
+    }
+  }
   // La velocidad depende de si la escuadra lleva vehiculo asignado.
   const speeds = {
     roadKmh: effectiveSpeedKmh(state, squad, 'carretera'),
@@ -413,6 +543,19 @@ function confirmRoute(): void {
 }
 
 map.on('click', (e) => {
+  const dest: LngLat = [e.lngLat.lng, e.lngLat.lat];
+  // Modo construccion (Fase 4): el toque coloca el prop elegido.
+  if (buildType) {
+    placePropAt(dest);
+    return;
+  }
+  // Modo camino nuevo: cada toque anade un punto al trazado.
+  if (roadMode) {
+    roadDraft.push(dest);
+    refreshPlayerRoads();
+    buildSay(`Punto ${roadDraft.length} del camino. Toca "Confirmar camino" cuando el trazado esté listo.`);
+    return;
+  }
   // 1) ¿Se ha tocado una escuadra? (distancia en pantalla al centro).
   let best: Squad | null = null;
   let bestDist: number = BALANCE.selectionHitRadiusPx;
@@ -431,7 +574,6 @@ map.on('click', (e) => {
   // 2) Si hay una escuadra seleccionada, el toque marca destino.
   const squad = selectedSquad();
   if (!squad) return;
-  const dest: LngLat = [e.lngLat.lng, e.lngLat.lat];
   const shift = (e.originalEvent as MouseEvent).shiftKey;
   if (pendingWaypoints.length > 0 && (shift || waypointMode)) {
     pendingWaypoints.push(dest);
@@ -490,7 +632,9 @@ function updatePanel(): void {
       `ETA ${formatGameDuration(summary.durationGameS)} de juego${via} · ` +
       (summary.source === 'osrm'
         ? 'por carretera (OSRM)'
-        : '<span class="approx">ruta aproximada (OSRM no disponible)</span>');
+        : summary.source === 'propio'
+          ? 'por camino propio construido'
+          : '<span class="approx">ruta aproximada (OSRM no disponible)</span>');
   } else {
     panelRoute.hidden = true;
   }
@@ -864,6 +1008,540 @@ for (const btn of speedButtons) {
   });
 }
 
+
+// ===========================================================================
+// Fases 4 y 5: menu principal, configuracion, identidad, construccion,
+// suministros y reclutamiento.
+// ===========================================================================
+
+const $ = <T extends HTMLElement>(id: string): T =>
+  document.getElementById(id) as T;
+
+const menuEl = $('menu');
+const hudSupplies = $('hud-supplies');
+const hudMorale = $('hud-morale');
+const hudName = $('hud-guerrilla-name');
+const hudFlag = $('hud-flag') as HTMLCanvasElement;
+const menuFlag = $('menu-flag') as HTMLCanvasElement;
+
+function drawHudFlags(): void {
+  for (const canvas of [hudFlag, menuFlag]) {
+    const ctx = canvas.getContext('2d');
+    if (ctx) drawFlag(ctx, state.identity.flag, canvas.width, canvas.height);
+  }
+  hudName.textContent = state.identity.name.toUpperCase();
+  ($('menu-guerrilla-name') as HTMLElement).textContent = state.identity.name;
+  ($('menu-guerrilla-motto') as HTMLElement).textContent = state.identity.motto;
+  document.documentElement.style.setProperty('--identity-primary', state.identity.primary);
+}
+
+function updateHud(): void {
+  hudSupplies.textContent = `▣ ${Math.floor(totalSupplies(state))} suministros`;
+  hudMorale.hidden = !state.moraleLow;
+  drawHudFlags();
+}
+
+/** Cierra todos los paneles de juego (organizacion, identidad, etc.). */
+function closeAllPanels(): void {
+  for (const id of [
+    'org-panel',
+    'identity-panel',
+    'build-panel',
+    'supplies-panel',
+    'recruit-panel',
+    'settings-panel',
+    'howto-panel',
+  ]) {
+    (document.getElementById(id) as HTMLElement).hidden = true;
+  }
+  buildType = null;
+  roadMode = false;
+  roadDraft = [];
+  refreshPlayerRoads();
+  syncActionBar();
+}
+
+function openPanel(id: string): void {
+  const el = document.getElementById(id) as HTMLElement;
+  const wasHidden = el.hidden;
+  closeAllPanels();
+  if (wasHidden) {
+    el.hidden = false;
+    if (id === 'identity-panel') renderIdentityPanel();
+    if (id === 'build-panel') renderBuildPanel();
+    if (id === 'supplies-panel') renderSuppliesPanel();
+    if (id === 'recruit-panel') renderRecruitPanel();
+    if (id === 'settings-panel') renderSettingsPanel();
+  }
+  syncActionBar();
+}
+
+function syncActionBar(): void {
+  ($('btn-build') as HTMLButtonElement).classList.toggle(
+    'active',
+    !($('build-panel') as HTMLElement).hidden || buildType !== null || roadMode,
+  );
+}
+
+// --- Menu principal ---------------------------------------------------------
+function showMenu(): void {
+  menuEl.hidden = false;
+  setSpeed(0);
+  drawHudFlags();
+}
+function hideMenu(): void {
+  menuEl.hidden = true;
+  setSpeed(settings.defaultSpeed);
+}
+$('btn-continue').addEventListener('click', hideMenu);
+$('btn-new-game').addEventListener('click', () => {
+  resetGame();
+  hideMenu();
+});
+$('btn-settings').addEventListener('click', () => {
+  menuEl.hidden = true;
+  openPanel('settings-panel');
+});
+$('btn-howto').addEventListener('click', () => {
+  menuEl.hidden = true;
+  openPanel('howto-panel');
+});
+$('btn-menu').addEventListener('click', showMenu);
+
+/** Vuelve a crear el estado inicial: nueva partida. */
+function resetGame(): void {
+  state = createInitialState();
+  selectedId = null;
+  pendingWaypoints = [];
+  pendingLegs = null;
+  closeAllPanels();
+  renderOrg();
+  updatePanel();
+  refreshRouteLines();
+  refreshPlayerRoads();
+  updateHud();
+}
+
+// --- Configuracion ----------------------------------------------------------
+function renderSettingsPanel(): void {
+  ($('set-speed') as HTMLSelectElement).value = String(settings.defaultSpeed);
+  ($('set-volume') as HTMLInputElement).value = String(settings.volume);
+  ($('set-volume-label') as HTMLElement).textContent = `${settings.volume} %`;
+  ($('set-quality') as HTMLSelectElement).value = settings.quality;
+  ($('set-help') as HTMLInputElement).checked = settings.showHelp;
+  document.querySelectorAll('.panel-help').forEach((el) => {
+    (el as HTMLElement).style.display = settings.showHelp ? '' : 'none';
+  });
+}
+$('set-volume').addEventListener('input', () => {
+  ($('set-volume-label') as HTMLElement).textContent =
+    `${($('set-volume') as HTMLInputElement).value} %`;
+});
+$('set-save').addEventListener('click', () => {
+  settings = {
+    defaultSpeed: Number(($('set-speed') as HTMLSelectElement).value) as GameSettings['defaultSpeed'],
+    volume: Number(($('set-volume') as HTMLInputElement).value),
+    language: 'es',
+    quality: ($('set-quality') as HTMLSelectElement).value as GameSettings['quality'],
+    showHelp: ($('set-help') as HTMLInputElement).checked,
+  };
+  saveSettings(settings);
+  renderSettingsPanel();
+  ($('settings-msg') as HTMLElement).textContent = 'Ajustes guardados.';
+});
+$('set-reset').addEventListener('click', () => {
+  resetGame();
+  ($('settings-msg') as HTMLElement).textContent = 'Partida restablecida: Día 1, 08:00, Sentmenat.';
+});
+$('settings-close').addEventListener('click', () => {
+  ($('settings-panel') as HTMLElement).hidden = true;
+});
+$('howto-close').addEventListener('click', () => {
+  ($('howto-panel') as HTMLElement).hidden = true;
+  showMenu();
+});
+
+// --- Identidad y editor de bandera ------------------------------------------
+const flagCanvas = $('flag-canvas') as HTMLCanvasElement;
+let flagDraft: FlagSpec | null = null;
+let flagDrawing: FlagStroke | null = null;
+
+function renderIdentityPanel(): void {
+  const id = state.identity;
+  ($('identity-name') as HTMLInputElement).value = id.name;
+  ($('identity-motto') as HTMLInputElement).value = id.motto;
+  ($('identity-primary') as HTMLInputElement).value = id.primary;
+  ($('identity-secondary') as HTMLInputElement).value = id.secondary;
+  flagDraft = JSON.parse(JSON.stringify(id.flag)) as FlagSpec;
+  syncFlagEditor();
+}
+
+function syncFlagEditor(): void {
+  if (!flagDraft) return;
+  const ctx = flagCanvas.getContext('2d');
+  if (ctx) drawFlag(ctx, flagDraft, flagCanvas.width, flagCanvas.height);
+  ($('flag-bg') as HTMLInputElement).value = flagDraft.background;
+  ($('flag-stripes') as HTMLSelectElement).value = flagDraft.stripes;
+  ($('flag-stripe-color') as HTMLInputElement).value = flagDraft.stripeColor;
+  ($('flag-shape') as HTMLSelectElement).value = flagDraft.shape;
+  ($('flag-shape-color') as HTMLInputElement).value = flagDraft.shapeColor;
+}
+
+function flagCanvasPos(e: PointerEvent): [number, number] {
+  const rect = flagCanvas.getBoundingClientRect();
+  return [
+    Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
+    Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)),
+  ];
+}
+flagCanvas.addEventListener('pointerdown', (e) => {
+  if (!flagDraft) return;
+  flagCanvas.setPointerCapture(e.pointerId);
+  flagDrawing = {
+    color: ($('flag-stroke-color') as HTMLInputElement).value,
+    points: [flagCanvasPos(e)],
+  };
+  flagDraft.strokes.push(flagDrawing);
+});
+flagCanvas.addEventListener('pointermove', (e) => {
+  if (!flagDrawing || !flagDraft) return;
+  flagDrawing.points.push(flagCanvasPos(e));
+  syncFlagEditor();
+});
+flagCanvas.addEventListener('pointerup', () => {
+  flagDrawing = null;
+});
+for (const [id, apply] of [
+  ['flag-bg', (v: string) => { if (flagDraft) flagDraft.background = v; }],
+  ['flag-stripes', (v: string) => { if (flagDraft) flagDraft.stripes = v as FlagSpec['stripes']; }],
+  ['flag-stripe-color', (v: string) => { if (flagDraft) flagDraft.stripeColor = v; }],
+  ['flag-shape', (v: string) => { if (flagDraft) flagDraft.shape = v as FlagSpec['shape']; }],
+  ['flag-shape-color', (v: string) => { if (flagDraft) flagDraft.shapeColor = v; }],
+] as const) {
+  $(id).addEventListener('input', (e) => {
+    apply((e.target as HTMLInputElement | HTMLSelectElement).value);
+    syncFlagEditor();
+  });
+}
+$('flag-clear-strokes').addEventListener('click', () => {
+  if (!flagDraft) return;
+  flagDraft.strokes = [];
+  syncFlagEditor();
+});
+$('identity-save').addEventListener('click', () => {
+  const name = ($('identity-name') as HTMLInputElement).value.trim();
+  if (!name) {
+    ($('identity-msg') as HTMLElement).textContent = 'La guerrilla necesita un nombre.';
+    ($('identity-msg') as HTMLElement).classList.add('is-error');
+    return;
+  }
+  state.identity = {
+    name,
+    motto: ($('identity-motto') as HTMLInputElement).value.trim(),
+    primary: ($('identity-primary') as HTMLInputElement).value,
+    secondary: ($('identity-secondary') as HTMLInputElement).value,
+    flag: flagDraft ?? state.identity.flag,
+  };
+  ($('identity-msg') as HTMLElement).textContent = 'Identidad guardada: tu bandera ya ondea en los props.';
+  ($('identity-msg') as HTMLElement).classList.remove('is-error');
+  updateHud();
+});
+$('identity-close').addEventListener('click', () => {
+  ($('identity-panel') as HTMLElement).hidden = true;
+});
+
+// --- Construccion -----------------------------------------------------------
+function buildSay(text: string, isError = false): void {
+  const el = $('build-msg') as HTMLElement;
+  el.textContent = text;
+  el.classList.toggle('is-error', isError);
+}
+
+function renderBuildPanel(): void {
+  const list = $('build-list') as HTMLElement;
+  list.innerHTML = (Object.keys(BALANCE.props) as PropType[])
+    .map((type) => {
+      const spec = BALANCE.props[type];
+      return `<div class="build-item"><strong>${spec.label}</strong> · ${spec.cost} suministros · ${spec.buildHours} h · vida ${spec.hp}<br />${spec.description}<button type="button" data-build-type="${type}" class="${buildType === type ? 'selected' : ''}">${buildType === type ? 'Colocando…' : 'Construir'}</button></div>`;
+    })
+    .join('');
+  list.querySelectorAll<HTMLButtonElement>('[data-build-type]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      buildType = btn.dataset.buildType as PropType;
+      roadMode = false;
+      roadDraft = [];
+      refreshPlayerRoads();
+      renderBuildPanel();
+      buildSay(`Toca el mapa para colocar: ${BALANCE.props[buildType].label}. Usa los deslizadores de giro y tamaño.`);
+      syncActionBar();
+    });
+  });
+  renderBuiltList();
+}
+
+function renderBuiltList(): void {
+  const el = $('build-built') as HTMLElement;
+  if (state.props.length === 0 && state.roads.length === 0) {
+    el.innerHTML = '<div class="build-item">Aún no has construido nada.</div>';
+    return;
+  }
+  el.innerHTML =
+    state.props
+      .map((prop) => {
+        const spec = BALANCE.props[prop.type];
+        const garrison = prop.garrisonSquadId
+          ? state.squads.find((s) => s.id === prop.garrisonSquadId)?.name ?? ''
+          : '';
+        return `<div class="build-item"><strong>${spec.label}</strong> · ${prop.state}${prop.state === 'construyendo' ? ` ${Math.round(prop.progress * 100)} %` : ''} · vida ${prop.hp}/${prop.maxHp}${garrison ? ` · dotación: ${garrison}` : ''}${spec.needsGarrison && !garrison ? ' · <em>sin dotación: solo obstáculo</em>' : ''}` +
+          (prop.state !== 'destruido'
+            ? ` <button type="button" data-repair="${prop.id}">Reparar</button> <button type="button" data-destroy="${prop.id}">Destruir</button>` +
+              (spec.needsGarrison
+                ? ` <select data-garrison="${prop.id}"><option value="">Dotación…</option>${state.squads.map((s) => `<option value="${s.id}" ${prop.garrisonSquadId === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}</select>`
+                : '')
+            : '') +
+          `</div>`;
+      })
+      .join('') +
+    state.roads
+      .map((road) => `<div class="build-item"><strong>Camino propio</strong> · ${road.state}${road.state === 'construyendo' ? ` ${Math.round(road.progress * 100)} %` : ''} · ${road.points.length} puntos · coste ${road.cost}</div>`)
+      .join('');
+  el.querySelectorAll<HTMLButtonElement>('[data-repair]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const res = repairProp(state, btn.dataset.repair ?? '');
+      buildSay(res.ok ? (res.info ?? 'Reparado.') : (res.error ?? 'No se pudo reparar.'), !res.ok);
+      renderBuildPanel();
+      updateHud();
+    });
+  });
+  el.querySelectorAll<HTMLButtonElement>('[data-destroy]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const res = destroyProp(state, btn.dataset.destroy ?? '');
+      buildSay(res.ok ? (res.info ?? 'Destruido.') : (res.error ?? 'No se pudo destruir.'), !res.ok);
+      renderBuildPanel();
+      updateHud();
+    });
+  });
+  el.querySelectorAll<HTMLSelectElement>('[data-garrison]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const res = assignGarrison(state, sel.dataset.garrison ?? '', sel.value || null);
+      buildSay(res.ok ? (res.info ?? 'Dotación actualizada.') : (res.error ?? 'No se pudo asignar.'), !res.ok);
+      renderBuildPanel();
+    });
+  });
+}
+
+function placePropAt(pos: LngLat): void {
+  if (!buildType) return;
+  const rotation = (Number(($('build-rotation') as HTMLInputElement).value) * Math.PI) / 180;
+  const scale = Number(($('build-scale') as HTMLInputElement).value);
+  const res = startProp(state, buildType, pos, rotation, scale);
+  if (res.ok) {
+    buildType = null;
+    buildSay(res.info ?? 'En construcción.');
+    renderBuildPanel();
+    updateHud();
+    syncActionBar();
+  } else {
+    buildSay(res.error ?? 'No se pudo construir.', true);
+  }
+}
+
+$('build-rotation').addEventListener('input', () => {
+  ($('build-rotation-label') as HTMLElement).textContent =
+    `${($('build-rotation') as HTMLInputElement).value}°`;
+});
+$('build-scale').addEventListener('input', () => {
+  ($('build-scale-label') as HTMLElement).textContent =
+    `${Number(($('build-scale') as HTMLInputElement).value).toFixed(1).replace('.', ',')}×`;
+});
+$('btn-road-mode').addEventListener('click', () => {
+  roadMode = !roadMode;
+  roadDraft = [];
+  buildType = null;
+  refreshPlayerRoads();
+  if (roadMode) {
+    buildSay('Trazando camino: toca el mapa para añadir puntos. Cuando esté, pulsa "Confirmar camino".');
+    ($('btn-road-mode') as HTMLButtonElement).textContent = '✓ Confirmar camino';
+  } else {
+    const res = roadDraft.length >= 2 ? startRoad(state, roadDraft) : { ok: false as const, error: 'El camino necesita al menos dos puntos.' };
+    if (res.ok) {
+      buildSay(res.info ?? 'Camino en construcción.');
+      updateHud();
+    } else {
+      buildSay(res.error ?? 'No se pudo trazar el camino.', true);
+    }
+    roadDraft = [];
+    refreshPlayerRoads();
+    renderBuildPanel();
+    ($('btn-road-mode') as HTMLButtonElement).textContent = '🛣 Trazar camino nuevo';
+  }
+});
+$('btn-build-cancel').addEventListener('click', () => {
+  buildType = null;
+  roadMode = false;
+  roadDraft = [];
+  refreshPlayerRoads();
+  renderBuildPanel();
+  buildSay('Modo construcción cancelado.');
+  syncActionBar();
+});
+$('build-close').addEventListener('click', () => {
+  ($('build-panel') as HTMLElement).hidden = true;
+  buildType = null;
+  roadMode = false;
+  roadDraft = [];
+  refreshPlayerRoads();
+  syncActionBar();
+});
+
+// --- Suministros, almacenes, apoyo y tienda --------------------------------
+function renderSuppliesPanel(): void {
+  const body = $('supplies-body') as HTMLElement;
+  body.innerHTML =
+    `<div class="supply-row"><strong>Total: ${Math.floor(totalSupplies(state))} suministros</strong></div>` +
+    state.warehouses
+      .map(
+        (w) =>
+          `<div class="supply-row"><strong>${w.name}</strong> · ${Math.floor(w.stored)}/${w.capacity}` +
+          (w.stored > 0 ? ` <button type="button" data-warehouse-empty="${w.id}">Vaciar (prueba)</button>` : '') +
+          `</div>`,
+      )
+      .join('') +
+    `<div class="supply-row">Donaciones: ${(
+      BALANCE.economy.donationPerHourAt100Support *
+      ((state.zones.find((z) => z.id === 'sentmenat')?.support ?? 0) / 100)
+    ).toFixed(1).replace('.', ',')} por hora de juego (según apoyo de Sentmenat).</div>` +
+    `<div class="supply-row">Mantenimiento por día: ${(
+      state.squads.reduce((n, s) => n + s.soldiers.length, 0) *
+        BALANCE.economy.upkeepPerSoldierPerDay +
+      state.vehicles.length * BALANCE.economy.upkeepPerVehiclePerDay +
+      state.props.filter((p) => p.state === 'operativo').length *
+        BALANCE.economy.upkeepPerPropPerDay
+    ).toFixed(1).replace('.', ',')} suministros.</div>` +
+    (state.moraleLow
+      ? '<div class="supply-row"><strong>⚠ Moral baja:</strong> no quedan suministros o no se pudo pagar el mantenimiento.</div>'
+      : '');
+  body.querySelectorAll<HTMLButtonElement>('[data-warehouse-empty]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const w = state.warehouses.find((x) => x.id === btn.dataset.warehouseEmpty);
+      if (w) {
+        // Prueba del sistema: vaciar un almacen simula perderlo.
+        const lost = Math.floor(w.stored);
+        w.stored = 0;
+        renderSuppliesPanel();
+        updateHud();
+        ($('supplies-body') as HTMLElement).insertAdjacentHTML(
+          'beforeend',
+          `<div class="supply-row">Se han perdido ${lost} suministros del almacén (prueba).</div>`,
+        );
+      }
+    });
+  });
+  ($('supplies-prices') as HTMLElement).innerHTML =
+    `<div class="price-row">Reclutar soldado: ${BALANCE.economy.recruitCost} suministros (${BALANCE.economy.recruitHours} h).</div>` +
+    (Object.keys(BALANCE.props) as PropType[])
+      .map((t) => `<div class="price-row">${BALANCE.props[t].label}: ${BALANCE.props[t].cost} suministros.</div>`)
+      .join('') +
+    (Object.keys(BALANCE.economy.vehiclePrices) as Array<keyof typeof BALANCE.economy.vehiclePrices>)
+      .map((t) => `<div class="price-row">${BALANCE.vehicles[t].label}: ${BALANCE.economy.vehiclePrices[t]} suministros.</div>`)
+      .join('');
+  const support = $('support-body') as HTMLElement;
+  support.innerHTML = state.zones
+    .map((z) => {
+      const pct = Math.round(z.support);
+      const label = z.support >= 60 ? 'Favorable' : z.support >= 40 ? 'Neutral' : 'Hostil';
+      return `<div class="support-row"><strong>${z.name}</strong> <span class="support-bar"><span style="width:${pct}%"></span></span> ${pct} · ${label}</div>`;
+    })
+    .join('');
+  ($('buy-vehicle') as HTMLElement).innerHTML = (
+    Object.keys(BALANCE.economy.vehiclePrices) as Array<keyof typeof BALANCE.economy.vehiclePrices>
+  )
+    .map(
+      (t) =>
+        `<div class="vehicle-buy-row"><strong>${BALANCE.vehicles[t].label}</strong> · ${BALANCE.economy.vehiclePrices[t]} suministros · ${BALANCE.vehicles[t].capacity} plazas <button type="button" data-buy-vehicle="${t}">Comprar</button></div>`,
+    )
+    .join('');
+  ($('buy-vehicle') as HTMLElement)
+    .querySelectorAll<HTMLButtonElement>('[data-buy-vehicle]')
+    .forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = buyVehicle(state, btn.dataset.buyVehicle as never);
+        renderSuppliesPanel();
+        renderOrg();
+        updateHud();
+        if (!res.ok) {
+          ($('supplies-body') as HTMLElement).insertAdjacentHTML(
+            'beforeend',
+            `<div class="supply-row">${res.error}</div>`,
+          );
+        }
+      });
+    });
+}
+$('supplies-close').addEventListener('click', () => {
+  ($('supplies-panel') as HTMLElement).hidden = true;
+});
+
+// --- Reclutamiento ----------------------------------------------------------
+function renderRecruitPanel(): void {
+  const hasShop = state.props.some((p) => p.type === 'tienda' && p.state === 'operativo');
+  const body = $('recruit-body') as HTMLElement;
+  body.innerHTML = hasShop
+    ? `<div class="recruit-row">Tienda de reclutamiento operativa. Coste: ${BALANCE.economy.recruitCost} suministros por recluta, ${BALANCE.economy.recruitHours} h de juego.</div>`
+    : '<div class="recruit-row"><strong>Sin tienda operativa:</strong> construye una tienda/oficina de reclutamiento para poder reclutar.</div>';
+  if (hasShop) {
+    body.innerHTML +=
+      `<div class="recruit-row"><label>Rol <select id="recruit-role">${BALANCE.roles.map((r) => `<option value="${r}">${r}</option>`).join('')}</select></label>` +
+      `<label>Escuadra <select id="recruit-squad">${state.squads.map((s) => `<option value="${s.id}">${s.name} (${s.soldiers.length}/${BALANCE.squads.maxSize})</option>`).join('')}</select></label>` +
+      `<button type="button" id="btn-do-recruit">Reclutar (${BALANCE.economy.recruitCost})</button></div>` +
+      `<div class="panel-msg" id="recruit-msg"></div>`;
+    $('btn-do-recruit').addEventListener('click', () => {
+      const res = recruitSoldier(
+        state,
+        ($('recruit-role') as HTMLSelectElement).value as never,
+        ($('recruit-squad') as HTMLSelectElement).value,
+      );
+      renderRecruitPanel();
+      renderSuppliesPanel();
+      updateHud();
+      const msg = $('recruit-msg') as HTMLElement | null;
+      if (msg) {
+        msg.textContent = res.ok ? (res.info ?? 'Recluta en camino.') : (res.error ?? 'No se pudo reclutar.');
+        msg.classList.toggle('is-error', !res.ok);
+      }
+    });
+  }
+  ($('recruit-queue') as HTMLElement).innerHTML =
+    state.recruitQueue.length === 0
+      ? '<div class="recruit-row">Nadie en cola.</div>'
+      : state.recruitQueue
+          .map(
+            (j) =>
+              `<div class="recruit-row">${j.role} → ${state.squads.find((s) => s.id === j.squadId)?.name ?? '?'} · quedan ${j.hoursLeft.toFixed(1).replace('.', ',')} h de juego</div>`,
+          )
+          .join('');
+}
+$('recruit-close').addEventListener('click', () => {
+  ($('recruit-panel') as HTMLElement).hidden = true;
+});
+
+// --- Barra de acciones ------------------------------------------------------
+$('btn-build').addEventListener('click', () => openPanel('build-panel'));
+$('btn-identity').addEventListener('click', () => openPanel('identity-panel'));
+$('btn-supplies').addEventListener('click', () => openPanel('supplies-panel'));
+$('btn-recruit').addEventListener('click', () => openPanel('recruit-panel'));
+$('btn-resupply').addEventListener('click', () => {
+  const squad = selectedSquad();
+  if (!squad) return;
+  const res = resupplySquad(state, squad.id);
+  ($('panel-hint') as HTMLElement).textContent = res.ok
+    ? (res.info ?? 'Reabastecida.')
+    : (res.error ?? 'No se pudo reabastecer.');
+  updateHud();
+  updatePanel();
+});
+
+
 // --- Bucle principal: tick fijo de simulacion + refresco de UI --------------
 let lastFrameMs = performance.now();
 let lastPanelMs = 0;
@@ -880,11 +1558,17 @@ function frame(nowMs: number): void {
     lastPanelMs = nowMs;
     updatePanel();
     refreshRouteLines();
+    refreshPlayerRoads();
+    updateHud();
   }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 updatePanel();
+renderSettingsPanel();
+setSpeed(0);
+showMenu();
+updateHud();
 
 // --- PWA: service worker (solo en produccion) ------------------------------
 // Cuando un worker nuevo toma el control, recargar una vez: sin esto el

@@ -285,3 +285,120 @@ body { display: flex; flex-direction: column; }
   .readout { display: none; }
   #unit-panel { bottom: 46px; }
 }
+
+/* --- UI de juego (Fases 4+5): menu principal, HUD y paneles ------------- */
+#menu {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at center, #1a2b1a 0%, #0d1117 70%);
+  padding: 16px;
+}
+#menu[hidden] { display: none; }
+.menu-inner { text-align: center; max-width: 480px; width: 100%; }
+#menu-flag { border: 2px solid #30363d; border-radius: 8px; box-shadow: 0 8px 32px rgba(0,0,0,.6); max-width: 240px; width: 100%; height: auto; }
+.menu-title { margin: 12px 0 0; font-size: 44px; letter-spacing: .06em; font-weight: 900; color: #e6edf3; }
+.menu-title span { color: #f59e0b; }
+.menu-sub { margin: 4px 0 0; font-size: 18px; font-weight: 700; color: #f59e0b; }
+.menu-motto { margin: 4px 0 0; font-size: 14px; font-style: italic; color: #9da7b3; }
+.menu-buttons { display: flex; flex-direction: column; gap: 10px; margin-top: 24px; }
+.menu-btn {
+  min-height: 52px; padding: 12px 16px; border: 1px solid #30363d; border-radius: 10px;
+  background: #161b22; color: #e6edf3; font-weight: 800; font-size: 17px; cursor: pointer;
+}
+.menu-btn.primary { background: #f59e0b; border-color: #f59e0b; color: #0d1117; }
+.menu-btn:active { transform: scale(.98); }
+.menu-foot { margin-top: 20px; font-size: 12px; line-height: 1.5; color: #9da7b3; }
+
+#hud-flag { border: 1px solid #30363d; border-radius: 3px; width: 32px; height: 22px; }
+.hud-stat {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px; font-weight: 700; color: #7ee787; white-space: nowrap;
+  background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 5px 8px;
+}
+.hud-stat.warn { color: #ff7b72; border-color: #ff7b72; }
+#btn-menu {
+  min-height: 36px; padding: 6px 12px; border: 1px solid #30363d; border-radius: 8px;
+  background: #161b22; color: #e6edf3; font-weight: 700; font-size: 13px; cursor: pointer;
+}
+
+/* Barra de acciones inferior: botones grandes, pensada para el pulgar. */
+#action-bar {
+  display: flex; gap: 6px; padding: 6px 8px; background: #0d1117;
+  border-top: 1px solid #30363d; z-index: 10; overflow-x: auto;
+}
+#action-bar button {
+  flex: 1; min-width: 86px; min-height: 48px; padding: 8px 6px;
+  border: 1px solid #f59e0b; border-radius: 10px; background: #161b22;
+  color: #f59e0b; font-weight: 800; font-size: 13px; cursor: pointer; white-space: nowrap;
+}
+#action-bar button.active { background: #f59e0b; color: #0d1117; }
+#action-bar button:active { transform: scale(.97); }
+
+/* Paneles de juego: misma base que el de organizacion. */
+.game-panel {
+  position: absolute; left: 0; right: 0; bottom: 0; top: 30%; z-index: 30;
+  overflow-y: auto; background: rgba(13, 17, 23, 0.97);
+  border-top: 1px solid #30363d; border-radius: 16px 16px 0 0;
+  padding: 12px 14px 20px; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5);
+}
+.game-panel[hidden] { display: none; }
+.game-panel .panel-head { display: flex; align-items: center; justify-content: space-between; font-size: 15px; }
+.game-panel .panel-head button {
+  min-width: 36px; min-height: 36px; border: 1px solid #30363d; border-radius: 8px;
+  background: transparent; color: #e6edf3; cursor: pointer;
+}
+.panel-help { font-size: 12px; line-height: 1.5; color: #9da7b3; margin: 6px 0; }
+.panel-msg { margin-top: 10px; font-size: 13px; line-height: 1.5; color: #c9d1d9; }
+.panel-msg.is-error { color: #ff7b72; }
+.field { display: block; margin-top: 10px; font-size: 13px; font-weight: 700; color: #c9d1d9; }
+.field input[type="text"], .field select {
+  display: block; width: 100%; min-height: 44px; margin-top: 4px; padding: 6px 10px;
+  border: 1px solid #30363d; border-radius: 8px; background: #161b22; color: #e6edf3; font-size: 14px;
+}
+.field input[type="color"] { display: block; width: 64px; height: 44px; margin-top: 4px; padding: 2px; border: 1px solid #30363d; border-radius: 8px; background: #161b22; }
+.field input[type="range"] { width: 100%; min-height: 44px; }
+.field.check { display: flex; align-items: center; gap: 8px; }
+.field.check input { min-width: 22px; min-height: 22px; }
+.field-row { display: flex; gap: 12px; flex-wrap: wrap; }
+.field-row .field { flex: 1; min-width: 140px; }
+.primary-btn {
+  min-height: 48px; padding: 10px 16px; border: 1px solid #f59e0b; border-radius: 8px;
+  background: #f59e0b; color: #0d1117; font-weight: 800; font-size: 14px; cursor: pointer;
+}
+#flag-canvas { display: block; width: 100%; max-width: 300px; height: auto; margin-top: 6px; border: 2px solid #30363d; border-radius: 8px; touch-action: none; cursor: crosshair; }
+.flag-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; margin-top: 8px; font-size: 12px; color: #c9d1d9; }
+.flag-tools label { display: flex; flex-direction: column; gap: 2px; }
+.flag-tools select, .flag-tools input[type="color"] {
+  min-height: 36px; border: 1px solid #30363d; border-radius: 6px; background: #161b22; color: #e6edf3;
+}
+.flag-tools button {
+  min-height: 36px; padding: 6px 10px; border: 1px solid #30363d; border-radius: 6px;
+  background: #161b22; color: #e6edf3; font-weight: 700; cursor: pointer;
+}
+.build-item, .supply-row, .support-row, .recruit-row, .price-row, .vehicle-buy-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 4px; border-bottom: 1px solid #21262d; font-size: 13px; line-height: 1.5; color: #c9d1d9;
+}
+.build-item strong, .supply-row strong { color: #e6edf3; }
+.build-item button, .supply-row button, .support-row button, .recruit-row button, .vehicle-buy-row button {
+  min-height: 44px; padding: 8px 12px; border: 1px solid #30363d; border-radius: 8px;
+  background: #161b22; color: #e6edf3; font-weight: 700; font-size: 13px; cursor: pointer;
+}
+.build-item button.selected, .build-item button:disabled { opacity: .5; }
+.build-item button.selected { background: #f59e0b; border-color: #f59e0b; color: #0d1117; opacity: 1; }
+.support-bar { flex: 1; min-width: 120px; height: 12px; border-radius: 999px; background: #21262d; overflow: hidden; }
+.support-bar > span { display: block; height: 100%; background: #7ee787; }
+.howto-body p { font-size: 14px; line-height: 1.6; color: #c9d1d9; }
+
+@media (min-width: 641px) {
+  .game-panel { left: auto; right: 12px; top: 60px; bottom: 12px; width: 420px; border: 1px solid #30363d; border-radius: 12px; }
+  #unit-panel { bottom: 64px; }
+}
+@media (max-width: 640px) {
+  #unit-panel { bottom: 108px; }
+  .menu-title { font-size: 36px; }
+}

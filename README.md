@@ -1,14 +1,103 @@
-# GUERRILLA SPAIN — Fase 3: Organización
+# GUERRILLA SPAIN — Fases 4 y 5: Identidad y economía
 
 Juego táctico de guerrilla en tiempo real sobre el mapa real de España.
 Empieza débil en Sentmenat, Barcelona. Ambientación ficticia: el enemigo se
 llama de forma configurable ("Fuerzas del Estado" y "Policía"), sin personas
 reales ni eventos reales actuales.
 
-**Esta es la Fase 3.** Sobre el mapa y las unidades de las Fases 1-2 (ya
-confirmadas por el usuario), añade la organización militar completa y un
-mapa claro. No hay combate, economía, niebla de guerra ni guardado de
-partida todavía: eso llega en las fases 4-10.
+**Estas son las Fases 4 y 5, juntas.** Sobre el mapa, las unidades y la
+organización de las Fases 1-3 (ya confirmadas por el usuario), añaden la
+identidad de la guerrilla, la construcción, la economía de suministros y
+el reclutamiento, envueltas en una UI de juego de verdad (menú principal,
+HUD táctico y barra de acciones). No hay enemigo ni combate todavía: eso
+llega en las Fases 7 y 8.
+
+## Qué incluyen las Fases 4 y 5
+
+### UI de juego (petición del usuario: que parezca un juego, no una web)
+- **Menú principal al abrir:** título GUERRILLA SPAIN con la bandera, botones
+  grandes "▶ Continuar", "＋ Nueva partida", "⚙ Configuración" y "? Cómo
+  jugar". El juego empieza en pausa hasta pulsar Continuar.
+- **Configuración** (`src/sim/settings.ts`, guardada en localStorage):
+  velocidad por defecto, volumen (sin efecto audible hasta la Fase 9, que
+  trae el audio), idioma (español por ahora), calidad de gráficos/detalle
+  3D (baja/media/alta: cambia el zoom a partir del cual se ven los
+  muñecos 3D), mostrar/ocultar ayuda y restablecer partida.
+- **HUD táctico:** bandera y nombre de la guerrilla, contador de
+  suministros, alerta enemiga (0 · Calma hasta la Fase 7), aviso de moral
+  baja, reloj de juego y velocidades. **Barra de acciones abajo en móvil**
+  (también en PC): Construir, Identidad, Suministros, Organización,
+  Reclutar. Los paneles son hojas inferiores en móvil y laterales en PC.
+
+### Fase 4 — Identidad y construcción
+- **Identidad** (`src/sim/identity.ts`): nombre (por defecto "Guerrilla de
+  Sentmenat", editable), lema opcional y colores principal/secundario.
+- **Editor de bandera:** lienzo para dibujar a mano alzada, franjas
+  (horizontal/vertical), formas básicas (círculo, estrella, cruz) y
+  colores. La bandera se guarda como especificación serializable (no
+  como imagen) y se dibuja igual en el menú, en el HUD y como textura
+  en los estandartes y checkpoints 3D.
+- **Modo construcción:** se elige un prop y se coloca tocando el mapa en
+  el punto exacto, con deslizadores de giro (0-360°) y tamaño (0,5-2×).
+  Props: checkpoint, puesto de observación, estandarte, cartel de
+  propaganda, tienda/oficina de reclutamiento, almacén, barricada y
+  enfermería de campaña. Cada uno con coste en suministros, horas de
+  construcción, vida y estado (en construcción, operativo, dañado,
+  destruido). Los ingenieros construyen un 25 % más rápido cada uno
+  (hasta 4). Se puede reparar (mitad del coste) y destruir (prueba).
+  Un checkpoint sin dotación se marca como "solo obstáculo"; con una
+  escuadra asignada es efectivo (el bloqueo real de tráfico enemigo
+  llega en la Fase 7).
+- **Caminos nuevos (primera versión, petición del usuario):** en modo
+  construcción, "Trazar camino nuevo" permite tocar puntos del mapa
+  para trazar una polilínea. Cuesta 5 suministros y 1 h de juego por
+  cada 100 m. OSRM no conoce estos caminos: son rutas locales del
+  juego y las unidades las usan como "camino propio" cuando origen y
+  destino están sobre el mismo camino (a pie 4 km/h, con vehículo
+  30 km/h). Se ampliará con terreno en fases posteriores.
+- **Props en 3D** (`src/three-layer.ts`): cada tipo tiene su modelo
+  lowpoly simple con los colores de la identidad; en construcción se
+  ven a media altura y al completarse, a tamaño completo.
+
+### Fase 5 — Economía, almacenes y reclutamiento
+- **Un solo recurso: Suministros** (todo en `src/data/balance.ts`,
+  sección `economy` y `props`). Contador visible en el HUD. Precios:
+  reclutar 15, checkpoint 30, tienda 40, almacén 50, cartel 10,
+  estandarte 5, barricada 15, enfermería 35, observación 20;
+  vehículos: moto 40, coche 80, furgoneta 120, todoterreno 150,
+  camión 180, blindado 300.
+- **Almacenes físicos:** los suministros están guardados en almacenes
+  (el inicial de Sentmenat, 200 suministros, capacidad 500). Cada
+  almacén construido es un almacén más. Gastar quita del primer almacén
+  con existencias; si un almacén se destruye, se pierde lo guardado.
+  Hay transferencia entre almacenes y reabastecimiento de escuadras
+  (botón "Reabastecer" en el panel de unidad, a menos de 500 m de un
+  almacén; cada escuadra lleva hasta 20 encima).
+- **Fuentes:** donaciones según el apoyo de Sentmenat (2 suministros por
+  hora de juego con apoyo 100). Los asaltos a convoyes y comisarías
+  llegan con el enemigo (Fases 7 y 8).
+- **Mantenimiento:** cada día de juego se cobran 0,5 por soldado, 1 por
+  vehículo y 1 por prop operativo. Sin suministros, la moral cae y se
+  ve el aviso "Moral baja" en el HUD.
+- **Apoyo popular por zona:** Sentmenat 60, Castellar 55, Palau-solità
+  50, Sabadell 45, Terrassa 40 (0 hostil, 50 neutral, 100 favorable).
+  Panel con barras de apoyo por zona. Los carteles (+0,5/día) y las
+  tiendas (+1/día) y los estandartes (+0,2/día) operativos suben el
+  apoyo de Sentmenat con el tiempo.
+- **Reclutamiento:** exige una tienda de reclutamiento operativa. Cada
+  recluta cuesta 15 suministros y tarda 6 h de juego; se elige el rol y
+  la escuadra destino (máximo 8 soldados). La cola de reclutas se ve en
+  el panel.
+- **Vehículos comprables:** desde el panel de Suministros. Comprar el
+  blindado ligero lo desbloquea (el vehículo comprado lleva
+  `unlocked: true` y se puede asignar aunque su tipo siga bloqueado en
+  general).
+- **Test headless** (`tests/simulate-phase45.ts`): **41 checks**
+  (identidad y bandera, construcción y reparación, tienda y
+  reclutamiento, caminos propios, donaciones y mantenimiento, moral
+  baja, transferencia y pérdida de almacén, compra de vehículos,
+  reabastecimiento, apoyo popular). Los tests de las Fases 2 (29 checks)
+  y 3 (40 checks) siguen pasando sin regresión.
 
 ## Qué incluye la Fase 3
 
@@ -46,7 +135,7 @@ partida todavía: eso llega en las fases 4-10.
 - **Vehículos** (todo en `src/data/balance.ts`): coche (5 plazas,
   90 km/h), furgoneta (8, 80 km/h), camión (12, 70 km/h), moto (2,
   70 km/h), todoterreno (5, 85 km/h) y blindado ligero (6, 65 km/h,
-  blindaje 60, **bloqueado** hasta tener suministros o capturas, Fase 5).
+  blindaje 60, bloqueado en general pero desbloqueable comprándolo por 300 suministros desde la Fase 5).
   Empieza con 1 coche y 1 furgoneta aparcados en Sentmenat, asignables
   desde el panel. Cada soldado tiene asiento (conductor, copiloto,
   pasajero, torreta en el blindado); si el conductor causa baja, otro
@@ -113,7 +202,7 @@ partida todavía: eso llega en las fases 4-10.
   29 checks (reloj, geometría, movimiento, cadenas de tramos,
   determinismo del tick fijo, cancelar ruta y OSRM en vivo).
 
-## Cómo se juega (Fase 3)
+## Cómo se juega (Fases 4 y 5)
 
 1. Toca la Escuadra Alfa o Bravo en el mapa (o acércate y toca un
    muñeco). Se abre el panel inferior.
@@ -238,19 +327,21 @@ solo `maplibre-gl`, `three` y las herramientas de build (`vite`,
 
 ## Qué falta (fases siguientes)
 
-- Fase 4: identidad (nombre y editor de bandera) y construcción de props.
-  Nota del usuario (10-12-2026): en esa fase se estudiará también poder
-  construir terreno y carreteras nuevas (con equipo, tiempo y recursos);
-  OSRM no conoce los descampados ni las carreteras que construya el
-  jugador, así que esas carreteras nuevas tendrán que entrar en el grafo
-  local de rutas del juego, no en OSRM.
-- Fase 5: economía de suministros, almacenes y reclutamiento.
 - Fase 6: niebla de guerra, observadores y espías.
+  Nota: los caminos nuevos de la Fase 4 son la primera versión de la
+  petición del usuario (10-12-2026) de construir terreno y carreteras
+  nuevas con equipo, tiempo y recursos; OSRM no conoce los descampados
+  ni las carreteras del jugador, así que entran en el grafo local de
+  rutas del juego, no en OSRM. La construcción de terreno (allanar,
+  despejar, etc.) se ampliará en fases posteriores.
 - Fase 7: enemigo (policía, alerta por zonas, ejército).
 - Fase 8: combate en vivo 3D e informes de batalla.
 - Fase 9: audio posicional.
 - Fase 10: guardado (IndexedDB + exportar/importar), optimización móvil
-  y pulido.
+  y pulido. Queda para la Fase 10 el pulido de UI: animaciones del menú,
+  sonidos de interfaz, transiciones entre paneles y la UI de
+  transferencia entre almacenes (la función ya existe en
+  `src/sim/economy.ts`).
 
 ## Riesgos y limitaciones conocidas
 

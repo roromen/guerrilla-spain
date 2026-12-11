@@ -11,8 +11,8 @@
 import { BALANCE } from '../data/balance';
 import { haversineM, polylineLengthM, type LngLat } from './geo';
 
-export type RouteKind = 'carretera' | 'campo';
-export type RouteSource = 'osrm' | 'aproximada';
+export type RouteKind = 'carretera' | 'campo' | 'camino';
+export type RouteSource = 'osrm' | 'aproximada' | 'propio';
 
 export interface RouteLeg {
   /** Polilinea de la ruta, de origen a destino. */
@@ -131,6 +131,10 @@ export function routeSummary(legs: RouteLeg[]): {
   return {
     distanceM,
     durationGameS,
-    source: legs.some((l) => l.source === 'aproximada') ? 'aproximada' : 'osrm',
+    source: legs.some((l) => l.source === 'aproximada')
+      ? 'aproximada'
+      : legs.some((l) => l.source === 'propio')
+        ? 'propio'
+        : 'osrm',
   };
 }

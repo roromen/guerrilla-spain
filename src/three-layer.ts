@@ -7,6 +7,9 @@ import type {
 import * as THREE from 'three';
 import { BALANCE } from './data/balance';
 import type { Squad, Vehicle } from './sim/engine';
+import type { Prop } from './sim/economy';
+import { drawFlag, type Identity } from './sim/identity';
+import { loadSettings, soldiersMinZoomForQuality } from './sim/settings';
 
 /**
  * Capa personalizada de three.js sobre MapLibre (API MapLibre v6).
@@ -84,6 +87,8 @@ export function createWorldLayer(
   getSquads: () => Squad[],
   getSelectedId: () => string | null,
   getVehicles: () => Vehicle[] = () => [],
+  getProps: () => Prop[] = () => [],
+  getIdentity: () => Identity | null = () => null,
 ): CustomLayerInterface {
   let map: MapLibreMap;
   let renderer: THREE.WebGLRenderer;
@@ -96,6 +101,113 @@ export function createWorldLayer(
   let selectionRing: THREE.Mesh;
   const visuals = new Map<string, SquadVisuals>();
   const vehicleVisuals = new Map<string, THREE.Group>();
+  const propVisuals = new Map<string, THREE.Group>();
+  // La calidad de graficos se lee de los ajustes, pero no en cada frame:
+  // se refresca una vez por segundo de render.
+  let cachedQuality = loadSettings().quality;
+  let qualityFrameCount = 0;
+  let flagTexture: THREE.CanvasTexture | null = null;
+  let flagTextureKey = '';
+
+  /** Textura de la bandera de la guerrilla, generada desde su
+   *  especificacion (la misma que dibuja el editor). Se regenera solo
+   *  cuando cambia la bandera. */
+  function getFlagTexture(identity: Identity | null): THREE.CanvasTexture | null {
+    if (!identity) return null;
+    const key = JSON.stringify(identity.flag) + identity.primary;
+    if (flagTexture && key === flagTextureKey) return flagTexture;
+    const canvas = document.createElement('canvas');
+    canvas.width = 120;
+    canvas.height = 80;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    drawFlag(ctx, identity.flag, 120, 80);
+    flagTexture?.dispose();
+    flagTexture = new THREE.CanvasTexture(canvas);
+    flagTexture.colorSpace = THREE.SRGBColorSpace;
+    flagTextureKey = key;
+    return flagTexture;
+  }
+
+  /** Un prop de construccion como grupo 3D simple, con los colores de
+   *  la identidad. La bandera ondea en checkpoints y estandartes. */
+  function buildPropVisual(prop: Prop, identity: Identity | null): THREE.Group {
+    const g = new THREE.Group();
+    const primary = new THREE.Color(identity?.primary ?? '#b91c1c');
+    const secondary = new THREE.Color(identity?.secondary ?? '#f59e0b');
+    const wood = new THREE.MeshStandardMaterial({ color: 0x8a7f70 });
+    const sand = new THREE.MeshStandardMaterial({ color: 0xc2b280 });
+    const add = (mesh: THREE.Mesh, x: number, y: number, z: number): void => {
+      mesh.position.set(x, y, z);
+      g.add(mesh);
+    };
+    const box = (w: number, d: number, h: number, mat: THREE.Material): THREE.Mesh =>
+      new THREE.Mesh(new THREE.BoxGeometry(w, d, h), mat);
+    switch (prop.type) {
+      case 'checkpoint': {
+        add(box(1.2, 0.6, 0.6, sand), -1.5, 0, 0.3);
+        add(box(1.2, 0.6, 0.6, sand), 1.5, 0, 0.3);
+        add(box(4, 0.25, 0.25, new THREE.MeshStandardMaterial({ color: 0xd43d2a })), 0, 0, 1.1);
+        add(box(0.2, 0.2, 2.2, wood), -1.8, 0, 1.1);
+        add(box(0.2, 0.2, 2.2, wood), 1.8, 0, 1.1);
+        break;
+      }
+      case 'observacion': {
+        const tower = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.4, 0.6, 6, 8),
+          wood,
+        );
+        add(tower, 0, 0, 3);
+        add(box(2.4, 2.4, 0.4, wood), 0, 0, 6.2);
+        add(box(2.4, 2.4, 1, new THREE.MeshStandardMaterial({ color: primary })), 0, 0, 6.9);
+        break;
+      }
+      case 'estandarte':
+      case 'cartel': {
+        const pole = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.12, 0.12, 5, 8),
+          wood,
+        );
+        add(pole, 0, 0, 2.5);
+        const tex = getFlagTexture(identity);
+        const flagMat = tex
+          ? new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })
+          : new THREE.MeshBasicMaterial({ color: primary, side: THREE.DoubleSide });
+        const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.6), flagMat);
+        flag.position.set(1.3, 0, 4.2);
+        g.add(flag);
+        break;
+      }
+      case 'tienda': {
+        const tent = new THREE.Mesh(
+          new THREE.ConeGeometry(2.2, 2, 4),
+          new THREE.MeshStandardMaterial({ color: secondary }),
+        );
+        add(tent, 0, 0, 1);
+        add(box(3, 3, 0.8, new THREE.MeshStandardMaterial({ color: primary })), 0, 0, 0.4);
+        break;
+      }
+      case 'almacen': {
+        add(box(5, 4, 3, new THREE.MeshStandardMaterial({ color: 0x8a7f70 })), 0, 0, 1.5);
+        add(box(5.4, 4.4, 0.4, new THREE.MeshStandardMaterial({ color: primary })), 0, 0, 3.2);
+        break;
+      }
+      case 'barricada': {
+        add(box(2, 0.8, 0.8, wood), -0.8, 0, 0.4);
+        add(box(2, 0.8, 0.8, wood), 0.8, 0.3, 1);
+        add(box(1.5, 0.7, 0.7, sand), 0, -0.4, 0.35);
+        break;
+      }
+      case 'enfermeria': {
+        add(box(3.5, 3, 2.4, new THREE.MeshStandardMaterial({ color: 0xf8f4f0 })), 0, 0, 1.2);
+        const crossMat = new THREE.MeshBasicMaterial({ color: 0xd43d2a });
+        add(box(1.2, 0.3, 0.3, crossMat), 0, 1.55, 1.6);
+        add(box(0.3, 0.3, 1.2, crossMat), 0, 1.55, 1.6);
+        break;
+      }
+    }
+    return g;
+  }
   const tmpMatrix = new THREE.Matrix4();
   const tmpPos = new THREE.Vector3();
   const tmpQuat = new THREE.Quaternion();
@@ -211,8 +323,39 @@ export function createWorldLayer(
 
       // --- LOD por zoom ---------------------------------------------------
       const showIcons = zoom < BALANCE.lod.iconMaxZoom;
-      const showSoldiers = zoom >= BALANCE.lod.soldiersMinZoom;
+      qualityFrameCount += 1;
+      if (qualityFrameCount % 60 === 0) cachedQuality = loadSettings().quality;
+      const soldiersMinZoom = soldiersMinZoomForQuality(cachedQuality);
+      const showSoldiers = zoom >= soldiersMinZoom;
       const showFormation = !showIcons && !showSoldiers;
+
+      // --- Props de construccion (Fase 4) ---------------------------------
+      // Se dibujan a zoom medio/cercano. En construccion se ven a media
+      // altura y semitransparentes; destruidos no se dibujan.
+      const showProps = zoom >= 12;
+      const identity = getIdentity();
+      for (const prop of getProps()) {
+        if (prop.state === 'destruido') {
+          const old = propVisuals.get(prop.id);
+          if (old) old.visible = false;
+          continue;
+        }
+        let pg = propVisuals.get(prop.id);
+        if (!pg) {
+          pg = buildPropVisual(prop, identity);
+          scene.add(pg);
+          propVisuals.set(prop.id, pg);
+        }
+        const pmerc = MercatorCoordinate.fromLngLat(prop.pos, 0);
+        const pscale = pmerc.meterInMercatorCoordinateUnits();
+        pg.visible = showProps;
+        pg.position.set(pmerc.x, pmerc.y, 0);
+        pg.scale.set(pscale * prop.scale, pscale * prop.scale, pscale * prop.scale);
+        pg.rotation.z = -prop.rotation;
+        if (prop.state === 'construyendo') {
+          pg.scale.z = pscale * prop.scale * (0.3 + 0.7 * prop.progress);
+        }
+      }
 
       let soldierIndex = 0;
       for (const squad of squads) {

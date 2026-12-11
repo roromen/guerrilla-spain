@@ -122,6 +122,7 @@ export function createSquadFromTemplate(
     soldiers,
     leaderId: soldiers[0]?.id ?? null,
     vehicleId: null,
+    supplies: BALANCE.economy.squadCarryMax,
     parentId: pelotonId,
     pos: [base[0] + offset, base[1] + offset * 0.5],
     heading: 0,
@@ -175,6 +176,7 @@ export function splitSquad(
     soldiers: moving,
     leaderId: moving[0]?.id ?? null,
     vehicleId: null,
+    supplies: BALANCE.economy.squadCarryMax,
     parentId: squad.parentId,
     pos: [squad.pos[0] + 0.001, squad.pos[1] + 0.0005],
     heading: squad.heading,
@@ -327,7 +329,7 @@ export function assignVehicle(
   if (!vehicle) return fail('Vehículo no encontrado.');
   if (!squad) return fail('Escuadra no encontrada.');
   const spec = BALANCE.vehicles[vehicle.type];
-  if (spec.locked) {
+  if (spec.locked && !vehicle.unlocked) {
     return fail(
       `${spec.label} está bloqueado: ${(spec as { lockReason?: string }).lockReason ?? 'necesita suministros o capturas.'}`,
     );
