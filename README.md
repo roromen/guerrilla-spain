@@ -1,16 +1,102 @@
-# GUERRILLA SPAIN — Fases 4 y 5: Identidad y economía
+# GUERRILLA SPAIN — Fases 6 y 7: Niebla de guerra y enemigo
 
 Juego táctico de guerrilla en tiempo real sobre el mapa real de España.
 Empieza débil en Sentmenat, Barcelona. Ambientación ficticia: el enemigo se
 llama de forma configurable ("Fuerzas del Estado" y "Policía"), sin personas
 reales ni eventos reales actuales.
 
-**Estas son las Fases 4 y 5, juntas.** Sobre el mapa, las unidades y la
-organización de las Fases 1-3 (ya confirmadas por el usuario), añaden la
-identidad de la guerrilla, la construcción, la economía de suministros y
-el reclutamiento, envueltas en una UI de juego de verdad (menú principal,
-HUD táctico y barra de acciones). No hay enemigo ni combate todavía: eso
-llega en las Fases 7 y 8.
+**Estas son las Fases 6 y 7, juntas, con pulido profesional.** Sobre el mapa,
+las unidades, la organización, la identidad y la economía de las Fases 1-5
+(ya confirmadas por el usuario), añaden la niebla de guerra con
+observadores y espías, la policía con patrullas y alerta por zona, y un
+pulido general: muñecos 3D con casco y arma, animación de andar y de
+respiración, sombras, etiquetas de escuadra, vehículos con ruedas, toasts
+de eventos y transiciones suaves. No hay combate en vivo todavía: eso
+llega en la Fase 8. Tampoco hay guardado: llega en la Fase 10.
+
+## Qué incluyen las Fases 6 y 7
+
+### Pulido profesional
+- **Soldados 3D más currados** (`src/three-layer.ts`): cuerpo con color de
+  escuadra, cabeza, casco (color de escuadra oscurecido) y arma visible
+  apuntando hacia delante. Al moverse el cuerpo sube y baja con el paso;
+  quietos, respiran (escala vertical ±2 %). El rumbo gira suave al
+  cambiar de dirección (interpolación por frame). Todo con InstancedMesh
+  (cuerpos, cabezas, cascos, armas y sombras), sin modelos pesados.
+- **Sombras suaves** bajo cada soldado y **vehículos reconocibles** (coche
+  y furgoneta con ruedas y banda lateral). **Etiquetas de escuadra**
+  legibles a zoom medio (nombre + número). **Anillo de selección** blanco
+  con borde oscuro para que se lea sobre el mapa claro.
+- **UI pulida:** HUD con el nivel de alerta en color (verde/amarillo/rojo
+  según el nivel), botones con estados seleccionado/deshabilitado,
+  transiciones suaves al abrir/cerrar paneles, **toasts de eventos**
+  ("Escuadra Alfa en marcha", "Recluta listo", "¡Patrulla Sentmenat ha
+  visto a Escuadra Alfa!") que aparecen arriba y desaparecen solos, y
+  "Cómo se juega" en 5 pasos siempre accesible desde el menú.
+- **Rendimiento:** se mantiene el instancing; la niebla se redibuja 2
+  veces por segundo y los paneles 4 veces por segundo, no en cada frame.
+
+### Fase 6 — Niebla de guerra, observadores y espías
+- **Mapa oculto al inicio** salvo Sentmenat. Solo se ve lo que ven las
+  escuadras (450 m), los observadores, los checkpoints con dotación
+  (800 m), los puestos de observación (1.200 m) y los edificios propios
+  (300 m). De noche (22:00-06:00) la visión baja al 60 %.
+- **Niebla visual** (`src/main.ts`, capa `fog-mask`): polígono oscuro
+  sobre el mapa con un agujero circular por cada fuente de visión, más
+  un círculo grande por cada ciudad con un espía informante. Se puede
+  quitar en Configuración ("Niebla de guerra").
+- **Observadores** (`src/sim/fog.ts`): 2 soldados de una escuadra (debe
+  quedarle al menos 3), 2 h de despliegue, visión de 1.500 m mientras no
+  los descubran. Si una patrulla pasa a menos de 600 m hay riesgo de
+  descubrimiento (8 %/h): si los descubren, sube la alerta. Se pueden
+  retirar y los soldados vuelven a su escuadra.
+- **Espías:** un soldado con rol espía se infiltra 12 h en una ciudad y
+  la desbloquea por completo (se ve entera). Un espía por ciudad. Riesgo
+  de descubrimiento del 5 %/h durante la infiltración: si lo descubren,
+  sube la alerta 1 nivel. Como informante permanente, la ciudad queda
+  desbloqueada mientras siga vivo.
+- **Últimos datos conocidos:** lo que tus unidades ven del enemigo queda
+  registrado con su fecha ("Patrulla de policía · hace 3 h"); pasadas
+  12 h sin volver a verlo se marca como desfasado ("puede estar
+  desfasado"). Se ven como círculos fantasma en el mapa y en el panel.
+- **La niebla afecta también al enemigo:** solo actúa sobre lo que sus
+  unidades ven (su inteligencia guarda la última posición conocida de
+  tus escuadras, con confianza 0,9).
+
+### Fase 7 — Enemigo: policía primero, patrullas, alerta
+- **Policía** (`src/sim/enemy.ts`, facción configurable en
+  `src/data/balance.ts`, sección `enemy`): 3 patrullas iniciales por
+  rutas reales — Sabadell, Terrassa y Sentmenat — con relevos (al
+  terminar la ruta vuelven a su base y salen de nuevo), puestos fijos en
+  las 3 comisarías y controles implícitos en sus rutas.
+- **Alerta global y por zona 0-5** (0 Calma, 1 Vigilancia, 2 Alerta
+  policial, 3 Respuesta reforzada, 4 Intervención militar, 5 Operación
+  total). Sube con tus acciones (checkpoint +0,3, cartel +0,2,
+  estandarte +0,1, camino +0,1, contacto +0,5, observador descubierto
+  +0,5, espía descubierto +1, checkpoint retirado +0,2) y baja 0,05/h si
+  no hay ruido. Por zona, propaga el 40 % a las vecinas. Se ve en el HUD
+  (con color) y en el panel Enemigo, con barras por zona.
+- **Reacción a alertas:** la patrulla que te ve investiga tu última
+  posición conocida; si no hay nadie, vuelve a su base. Las unidades
+  enemigas se desplazan desde la base más cercana **por carretera real**
+  con su tiempo de viaje (OSRM en la UI, plan B local si OSRM falla).
+- **Reacción a checkpoints:** a alerta ≥ 2, la patrulla más cercana va
+  a asaltarlo. Sin dotación lo retira tras 1 h de bloqueo; con dotación
+  se queda bloqueada ante él (sin combate todavía: eso es la Fase 8).
+- **El ejército entra a nivel 3+:** primera unidad militar simple
+  (desde la comisaría más cercana, 6 efectivos), sin combate completo
+  todavía.
+- **Dificultad en Configuración** (fácil/normal/difícil): fácil 2
+  patrullas y reacción ×0,7; normal 3 patrullas ×1; difícil 4 patrullas
+  (una de refuerzo en Sabadell) y reacción ×1,4. Se aplica al
+  restablecer la partida. **Semilla aleatoria:** cada partida nueva usa
+  una semilla distinta (descubrimientos e infiltraciones usan azar).
+- **Test headless** (`tests/simulate-phase67.ts`): **62 checks**
+  (niebla inicial, observadores, espías, datos conocidos, alerta y
+  propagación, patrullas, detección, reacción por carretera, asalto a
+  checkpoint con y sin dotación, entrada del ejército, dificultad y
+  regresión básica). Los tests de las Fases 2 (29 checks), 3 (40 checks),
+  4 y 5 (41 checks) y render (22 checks) siguen pasando sin regresión.
 
 ## Qué incluyen las Fases 4 y 5
 
@@ -24,7 +110,7 @@ llega en las Fases 7 y 8.
   3D (baja/media/alta: cambia el zoom a partir del cual se ven los
   muñecos 3D), mostrar/ocultar ayuda y restablecer partida.
 - **HUD táctico:** bandera y nombre de la guerrilla, contador de
-  suministros, alerta enemiga (0 · Calma hasta la Fase 7), aviso de moral
+  suministros, alerta enemiga con color según el nivel (Fase 7), aviso de moral
   baja, reloj de juego y velocidades. **Barra de acciones abajo en móvil**
   (también en PC): Construir, Identidad, Suministros, Organización,
   Reclutar. Los paneles son hojas inferiores en móvil y laterales en PC.
@@ -46,8 +132,8 @@ llega en las Fases 7 y 8.
   destruido). Los ingenieros construyen un 25 % más rápido cada uno
   (hasta 4). Se puede reparar (mitad del coste) y destruir (prueba).
   Un checkpoint sin dotación se marca como "solo obstáculo"; con una
-  escuadra asignada es efectivo (el bloqueo real de tráfico enemigo
-  llega en la Fase 7).
+  escuadra asignada es efectivo: la policía lo rodea y lo bloquea, y si
+  no tiene dotación lo retira tras 1 h (Fase 7).
 - **Caminos nuevos (primera versión, petición del usuario):** en modo
   construcción, "Trazar camino nuevo" permite tocar puntos del mapa
   para trazar una polilínea. Cuesta 5 suministros y 1 h de juego por

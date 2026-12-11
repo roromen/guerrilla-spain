@@ -17,6 +17,7 @@ import {
 } from './sim/unit-visual';
 import type { Squad, Vehicle } from './sim/engine';
 import type { Prop } from './sim/economy';
+import type { EnemyUnit } from './sim/enemy';
 import { drawFlag, type Identity } from './sim/identity';
 import { loadSettings, soldiersMinZoomForQuality } from './sim/settings';
 
@@ -69,9 +70,35 @@ function makeIconTexture(label: string, color: string): THREE.CanvasTexture {
 interface SquadVisuals {
   icon: THREE.Sprite;
   formation: THREE.Group;
+  /** Etiqueta con el nombre de la escuadra (zoom medio). */
+  label: THREE.Sprite;
   color: THREE.Color;
   /** Numero de soldados con el que se dibujo el icono / la formacion. */
   count: number;
+}
+
+/** Etiqueta de escuadra: nombre + numero, legible a distancia media. */
+function makeLabelTexture(name: string, count: number, color: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Sin contexto 2D para la etiqueta de unidad');
+  ctx.fillStyle = 'rgba(13,17,23,0.85)';
+  ctx.beginPath();
+  ctx.roundRect(4, 6, 248, 52, 12);
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+  ctx.fillStyle = '#e6edf3';
+  ctx.font = 'bold 30px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${name} · ${count}`, 128, 34);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 /** Color de cada tipo de vehiculo en el mapa. */
@@ -90,6 +117,8 @@ export function createWorldLayer(
   getVehicles: () => Vehicle[] = () => [],
   getProps: () => Prop[] = () => [],
   getIdentity: () => Identity | null = () => null,
+  getEnemies: () => EnemyUnit[] = () => [],
+  getVisibleEnemyIds: () => Set<string> = () => new Set(),
 ): CustomLayerInterface {
   let map: MapLibreMap;
   let renderer: THREE.WebGLRenderer;
@@ -99,10 +128,22 @@ export function createWorldLayer(
   let ring: THREE.Mesh;
   let bodies: THREE.InstancedMesh;
   let heads: THREE.InstancedMesh;
+  /** Cascos de los soldados (Fase 6: pulido). */
+  let helmets: THREE.InstancedMesh;
+  /** Armas de los soldados (Fase 6: pulido). */
+  let guns: THREE.InstancedMesh;
+  /** Sombras suaves bajo cada soldado (Fase 6: pulido). */
+  let shadows: THREE.InstancedMesh;
   let selectionRing: THREE.Mesh;
+  /** Borde oscuro exterior del anillo de seleccion (contraste, Fase 6). */
+  let selectionRingOuter: THREE.Mesh;
   const visuals = new Map<string, SquadVisuals>();
   const vehicleVisuals = new Map<string, THREE.Group>();
   const propVisuals = new Map<string, THREE.Group>();
+  const enemyVisuals = new Map<string, THREE.Group>();
+  /** Rumbo suavizado por escuadra (giro suave al cambiar de direccion). */
+  const smoothHeading = new Map<string, number>();
+  let lastNow = 0;
   // La calidad de graficos se lee de los ajustes, pero no en cada frame:
   // se refresca una vez por segundo de render.
   let cachedQuality = loadSettings().quality;
@@ -302,6 +343,35 @@ export function createWorldLayer(
       heads.frustumCulled = false;
       scene.add(heads);
 
+      // --- Pulido Fase 6: cascos, armas y sombras (un InstancedMesh cada uno) ---
+      // Casco: esfera achatada, del color de la escuadra oscurecido.
+      const helmetGeo = new THREE.SphereGeometry(0.25, 12, 8);
+      const helmetMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+      helmets = new THREE.InstancedMesh(helmetGeo, helmetMat, MAX_SOLDIERS);
+      helmets.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      helmets.frustumCulled = false;
+      scene.add(helmets);
+      // Arma: caja fina apuntando hacia delante (eje largo en Z local,
+      // que el giro de 90 grados en X pone horizontal hacia delante).
+      const gunGeo = new THREE.BoxGeometry(0.09, 0.09, 0.85);
+      const gunMat = new THREE.MeshStandardMaterial({ color: 0x1f242b });
+      guns = new THREE.InstancedMesh(gunGeo, gunMat, MAX_SOLDIERS);
+      guns.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      guns.frustumCulled = false;
+      scene.add(guns);
+      // Sombra suave: circulo oscuro semitransparente en el suelo.
+      const shadowGeo = new THREE.CircleGeometry(0.5, 20);
+      const shadowMat = new THREE.MeshBasicMaterial({
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      });
+      shadows = new THREE.InstancedMesh(shadowGeo, shadowMat, MAX_SOLDIERS);
+      shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      shadows.frustumCulled = false;
+      scene.add(shadows);
+
       // --- Anillo de seleccion (una sola malla, se mueve a la escuadra) ---
       // Geometria en pixeles de pantalla (radio 30-36 px): antes era
       // 11-13,5 m, es decir ~1 px a zoom 13,5, invisible aunque la
@@ -323,6 +393,25 @@ export function createWorldLayer(
       selectionRing.visible = false;
       selectionRing.frustumCulled = false;
       scene.add(selectionRing);
+      // Borde oscuro exterior: el anillo blanco sobre mapa claro se
+      // pierde; el borde negro lo hace legible en cualquier fondo.
+      selectionRingOuter = new THREE.Mesh(
+        new THREE.RingGeometry(
+          UNIT_VISUAL_PX.selectionRadius,
+          UNIT_VISUAL_PX.selectionRadius + 4,
+          48,
+        ),
+        new THREE.MeshBasicMaterial({
+          color: 0x0d1117,
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide,
+          depthTest: false,
+        }),
+      );
+      selectionRingOuter.visible = false;
+      selectionRingOuter.frustumCulled = false;
+      scene.add(selectionRingOuter);
     },
 
     render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput) {
@@ -440,7 +529,19 @@ export function createWorldLayer(
           // el InstancedMesh de los soldados).
           formation.traverse((o) => { o.frustumCulled = false; });
           scene.add(formation);
-          vis = { icon, formation, color, count: squad.soldiers.length };
+
+          // Etiqueta con el nombre de la escuadra (zoom medio, Fase 6).
+          const label = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              map: makeLabelTexture(squad.name, squad.soldiers.length, squad.color),
+              depthTest: false,
+              transparent: true,
+            }),
+          );
+          label.frustumCulled = false;
+          scene.add(label);
+
+          vis = { icon, formation, label, color, count: squad.soldiers.length };
           visuals.set(squad.id, vis);
         }
 
@@ -451,6 +552,9 @@ export function createWorldLayer(
           const oldMap = (vis.icon.material as THREE.SpriteMaterial).map;
           vis.icon.material.map = makeIconTexture(String(squad.soldiers.length), squad.color);
           oldMap?.dispose();
+          const oldLabelMap = (vis.label.material as THREE.SpriteMaterial).map;
+          vis.label.material.map = makeLabelTexture(squad.name, squad.soldiers.length, squad.color);
+          oldLabelMap?.dispose();
           // Puntos de la formacion: los dos primeros hijos son el disco
           // y el anillo; los demas son los puntos de los soldados.
           while (vis.formation.children.length > 2) {
@@ -496,44 +600,118 @@ export function createWorldLayer(
           vis.formation.scale.set(pxMerc, pxMerc, pxMerc);
         }
 
+        vis.formation.visible = showFormation;
+        if (showFormation) {
+          vis.formation.position.set(merc.x, merc.y, merc.z);
+          vis.formation.scale.set(pxMerc, pxMerc, pxMerc);
+        }
+
+        // Etiqueta legible a distancia media (zoom 12-15,5): flota sobre
+        // la formacion. Ancho ~140 px, alto ~35 px.
+        vis.label.visible = showFormation;
+        if (showFormation) {
+          vis.label.position.set(
+            merc.x,
+            merc.y,
+            pxToMeters(UNIT_VISUAL_PX.formationRadius + 48, zoom, squad.pos[1]) * scale,
+          );
+          const labelW = pxToMeters(140, zoom, squad.pos[1]) * scale;
+          const labelH = pxToMeters(35, zoom, squad.pos[1]) * scale;
+          vis.label.scale.set(labelW, labelH, 1);
+        }
+
         // Munecos 3D (cerca): un soldado por instancia, en formacion
         // orientada segun el rumbo de la escuadra. Altura en pantalla
         // ~26 px (antes 1,5 m reales = 0,15 px a zoom 13,5 y 2,4 px a
         // zoom 17,5). La capsula de three.js tiene su eje en Y, pero en
         // Mercator lo vertical es Z: sin girarla 90 grados el muneco
         // quedaba tumbado en horizontal.
-        const forwardX = Math.sin(squad.heading);
-        const forwardY = Math.cos(squad.heading);
-        const rightX = Math.cos(squad.heading);
-        const rightY = -Math.sin(squad.heading);
+        // Pulido Fase 6: el rumbo se suaviza (giro progresivo), al
+        // moverse el cuerpo sube y baja (andar) y quieto respira leve;
+        // casco y arma van en su propia InstancedMesh, con sombra suave
+        // en el suelo. El tiempo usa `now` en segundos (performance.now).
+        const targetHeading = squad.heading;
+        const prevHeading = smoothHeading.get(squad.id) ?? targetHeading;
+        const headingDiff = Math.atan2(
+          Math.sin(targetHeading - prevHeading),
+          Math.cos(targetHeading - prevHeading),
+        );
+        const smooth = prevHeading + headingDiff * Math.min(1, 0.12 + (now - lastNow) * 0.004);
+        smoothHeading.set(squad.id, smooth);
+        const forwardX = Math.sin(smooth);
+        const forwardY = Math.cos(smooth);
+        const rightX = Math.cos(smooth);
+        const rightY = -Math.sin(smooth);
         const heightM = soldierHeightM(zoom, squad.pos[1]);
         const instScale = (heightM / 1.47) * scale;
         const qStand = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
-        const qHeading = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -squad.heading);
+        const qHeading = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -smooth);
         tmpQuat.copy(qHeading).multiply(qStand);
+        // Arma: eje largo en Z local; el giro de -90 grados en X lo pone
+        // horizontal apuntando hacia delante (eje Y local de la formacion).
+        const qGunStand = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+        const qGun = new THREE.Quaternion().copy(qHeading).multiply(qGunStand);
+        const moving = squad.state === 'moving';
+        const walkPhase = now * 9;
         for (let i = 0; i < squad.soldiers.length; i++) {
           const [alongPx, sidePx] = FORMATION_OFFSETS_PX[i % FORMATION_OFFSETS_PX.length];
           const dx = (forwardX * alongPx + rightX * sidePx) * pxMerc;
           const dy = (forwardY * alongPx + rightY * sidePx) * pxMerc;
           tmpColor.set(squad.color).multiplyScalar(0.55);
           if (showSoldiers) {
-            tmpPos.set(merc.x + dx, merc.y + dy, (heightM / 2) * scale);
-            tmpScale.set(instScale, instScale, instScale);
+            // Andar: el cuerpo sube y baja con el paso; quieto: respira
+            // (escala vertical +-2% a 2 Hz). Todo en metros de pantalla.
+            const phase = walkPhase + soldierIndex * 1.3;
+            const bobM = moving ? Math.abs(Math.sin(phase)) * 0.12 * heightM : 0;
+            const breathe = 1 + (moving ? 0 : 0.02 * Math.sin(now * 2 + soldierIndex * 0.9));
+            tmpPos.set(merc.x + dx, merc.y + dy, (heightM / 2 + bobM) * scale);
+            tmpScale.set(instScale, instScale * breathe, instScale);
             tmpMatrix.compose(tmpPos, tmpQuat, tmpScale);
             bodies.setMatrixAt(soldierIndex, tmpMatrix);
             bodies.setColorAt(soldierIndex, tmpColor);
-            tmpPos.set(merc.x + dx, merc.y + dy, heightM * 0.92 * scale);
+            tmpPos.set(merc.x + dx, merc.y + dy, (heightM * 0.92 + bobM) * scale);
             tmpMatrix.compose(tmpPos, tmpQuat, tmpScale);
             heads.setMatrixAt(soldierIndex, tmpMatrix);
+            // Casco: un poco mas grande que la cabeza, achatado en
+            // vertical (la escala en Y local es la vertical tras el giro).
+            tmpPos.set(merc.x + dx, merc.y + dy, (heightM * 1.02 + bobM) * scale);
+            tmpScale.set(instScale, instScale * breathe * 0.7, instScale);
+            tmpMatrix.compose(tmpPos, tmpQuat, tmpScale);
+            helmets.setMatrixAt(soldierIndex, tmpMatrix);
+            tmpColor.set(squad.color).multiplyScalar(0.35);
+            helmets.setColorAt(soldierIndex, tmpColor);
+            // Arma: delante del pecho, apuntando segun el rumbo.
+            tmpPos.set(
+              merc.x + dx + forwardX * pxToMeters(6, zoom, squad.pos[1]) * scale,
+              merc.y + dy + forwardY * pxToMeters(6, zoom, squad.pos[1]) * scale,
+              (heightM * 0.62 + bobM) * scale,
+            );
+            tmpScale.set(instScale, instScale, instScale);
+            tmpMatrix.compose(tmpPos, qGun, tmpScale);
+            guns.setMatrixAt(soldierIndex, tmpMatrix);
+            // Sombra suave en el suelo, bajo el soldado. El circulo ya
+            // esta en el plano XY (el suelo): solo gira con el rumbo.
+            tmpPos.set(merc.x + dx, merc.y + dy, 0.2 * scale);
+            tmpScale.set(instScale * 0.9, instScale * 0.9, instScale * 0.9);
+            tmpMatrix.compose(tmpPos, qHeading, tmpScale);
+            shadows.setMatrixAt(soldierIndex, tmpMatrix);
           }
           soldierIndex++;
         }
       }
       bodies.count = showSoldiers ? soldierIndex : 0;
       heads.count = showSoldiers ? soldierIndex : 0;
+      helmets.count = showSoldiers ? soldierIndex : 0;
+      guns.count = showSoldiers ? soldierIndex : 0;
+      shadows.count = showSoldiers ? soldierIndex : 0;
       bodies.instanceMatrix.needsUpdate = true;
       heads.instanceMatrix.needsUpdate = true;
+      helmets.instanceMatrix.needsUpdate = true;
+      guns.instanceMatrix.needsUpdate = true;
+      shadows.instanceMatrix.needsUpdate = true;
       if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
+      if (helmets.instanceColor) helmets.instanceColor.needsUpdate = true;
+      lastNow = now;
 
       // --- Vehiculos: una caja + cabina por vehiculo. Si esta asignado,
       // va junto a su escuadra (detras de la formacion); si no, aparcado
@@ -556,6 +734,22 @@ export function createWorldLayer(
           );
           cabin.position.set(0, -0.4, 1.6);
           vg.add(cabin);
+          // Pulido Fase 6: ruedas visibles (4) y banda lateral del color
+          // de la escuadra asignada (se pinta al asignar, en main.ts no
+          // hay color: aqui banda gris clara neutra).
+          const wheelGeo = new THREE.BoxGeometry(0.35, 0.9, 0.9);
+          const wheelMat = new THREE.MeshStandardMaterial({ color: 0x14181d });
+          for (const [wx, wy] of [[-1.05, 1.5], [1.05, 1.5], [-1.05, -1.5], [1.05, -1.5]] as const) {
+            const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+            wheel.position.set(wx, wy, 0.45);
+            vg.add(wheel);
+          }
+          const stripe = new THREE.Mesh(
+            new THREE.BoxGeometry(2.05, 4.5, 0.18),
+            new THREE.MeshStandardMaterial({ color: 0xe6edf3, transparent: true, opacity: 0.85 }),
+          );
+          stripe.position.set(0, 0, 1.15);
+          vg.add(stripe);
           vg.traverse((o) => { o.frustumCulled = false; });
           scene.add(vg);
           vehicleVisuals.set(vehicle.id, vg);
@@ -573,6 +767,82 @@ export function createWorldLayer(
         vg.rotation.z = squadOfVehicle ? -squadOfVehicle.heading : 0;
       }
 
+      // --- Enemigo (Fase 7): solo se dibujan las unidades que el jugador
+      // ve (niebla de guerra) o cuyos ultimos datos conocidos estan
+      // registrados. Sin vision, el enemigo no aparece en el mapa.
+      const visibleEnemyIds = getVisibleEnemyIds();
+      const enemies = getEnemies();
+      const enemyIdsAlive = new Set(enemies.map((e) => e.id));
+      for (const [id, group] of [...enemyVisuals]) {
+        if (!enemyIdsAlive.has(id)) {
+          scene.remove(group);
+          enemyVisuals.delete(id);
+        }
+      }
+      for (const unit of enemies) {
+        const seen = visibleEnemyIds.has(unit.id);
+        let eg = enemyVisuals.get(unit.id);
+        if (!eg) {
+          eg = new THREE.Group();
+          const ecolor = unit.kind === 'militar' ? 0x4a5240 : 0x1e3a8a;
+          const ebody = new THREE.Mesh(
+            new THREE.BoxGeometry(0.7, 0.7, 1.5),
+            new THREE.MeshStandardMaterial({ color: ecolor }),
+          );
+          ebody.position.set(0, 0, 0.75);
+          eg.add(ebody);
+          const ehead = new THREE.Mesh(
+            new THREE.SphereGeometry(0.24, 12, 10),
+            new THREE.MeshStandardMaterial({ color: 0x1e3a8a }),
+          );
+          ehead.position.set(0, 0, 1.65);
+          eg.add(ehead);
+          // Anillo rojo: solo cuando asalta o bloquea un checkpoint.
+          const ering = new THREE.Mesh(
+            new THREE.RingGeometry(1.3, 1.6, 32),
+            new THREE.MeshBasicMaterial({ color: 0xe5484d, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthTest: false }),
+          );
+          ering.position.set(0, 0, 0.15);
+          ering.name = 'alert-ring';
+          ering.visible = false;
+          eg.add(ering);
+          // Icono "!" encima cuando investiga o asalta.
+          const eicon = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              map: makeIconTexture('!', '#e5484d'),
+              depthTest: false,
+              transparent: true,
+            }),
+          );
+          eicon.position.set(0, 0, 3.1);
+          eicon.name = 'alert-icon';
+          eicon.visible = false;
+          eg.add(eicon);
+          eg.traverse((o) => { o.frustumCulled = false; });
+          scene.add(eg);
+          enemyVisuals.set(unit.id, eg);
+        }
+        eg.visible = seen && zoom >= 12;
+        if (eg.visible) {
+          const emerc = MercatorCoordinate.fromLngLat(unit.pos, 0);
+          const escale = emerc.meterInMercatorCoordinateUnits();
+          // Tamano de pantalla: ~28 px de alto (como un soldado propio).
+          const eHeightM = soldierHeightM(zoom, unit.pos[1]);
+          const efactor = (eHeightM / 1.8) * escale;
+          eg.position.set(emerc.x, emerc.y, 0);
+          eg.scale.set(efactor, efactor, efactor);
+          eg.rotation.z = -unit.heading;
+          const ring = eg.getObjectByName('alert-ring');
+          if (ring) ring.visible = unit.state === 'asalta' || unit.state === 'bloquea';
+          const icon = eg.getObjectByName('alert-icon') as THREE.Sprite | undefined;
+          if (icon) {
+            icon.visible = unit.state === 'investiga' || unit.state === 'asalta';
+            const iconSize = pxToMeters(28, zoom, unit.pos[1]) * escale;
+            icon.scale.set(iconSize, iconSize, 1);
+          }
+        }
+      }
+
       // Anillo de seleccion sobre la escuadra seleccionada.
       const selected = squads.find((s) => s.id === selectedId);
       if (selected) {
@@ -583,8 +853,12 @@ export function createWorldLayer(
         const selPulse = 1 + 0.06 * Math.sin(now * 3);
         const selPx = metersPerPixel(zoom, selected.pos[1]) * scale * selPulse;
         selectionRing.scale.set(selPx, selPx, 1);
+        selectionRingOuter.visible = true;
+        selectionRingOuter.position.copy(selectionRing.position);
+        selectionRingOuter.scale.set(selPx, selPx, 1);
       } else {
         selectionRing.visible = false;
+        selectionRingOuter.visible = false;
       }
 
       camera.projectionMatrix = new THREE.Matrix4().fromArray(

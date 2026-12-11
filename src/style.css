@@ -344,6 +344,10 @@ body { display: flex; flex-direction: column; }
   overflow-y: auto; background: rgba(13, 17, 23, 0.97);
   border-top: 1px solid #30363d; border-radius: 16px 16px 0 0;
   padding: 12px 14px 20px; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5);
+  /* Transicion suave al abrir/cerrar (Fase 6: pulido). */
+  transition: transform 0.22s ease-out, opacity 0.22s ease-out;
+  transform: translateY(0);
+  opacity: 1;
 }
 .game-panel[hidden] { display: none; }
 .game-panel .panel-head { display: flex; align-items: center; justify-content: space-between; font-size: 15px; }
@@ -393,6 +397,55 @@ body { display: flex; flex-direction: column; }
 .support-bar { flex: 1; min-width: 120px; height: 12px; border-radius: 999px; background: #21262d; overflow: hidden; }
 .support-bar > span { display: block; height: 100%; background: #7ee787; }
 .howto-body p { font-size: 14px; line-height: 1.6; color: #c9d1d9; }
+
+/* --- Fases 6 y 7: toasts, alerta, niebla de guerra ------------------------- */
+#toasts {
+  position: absolute; left: 12px; right: 12px; top: 56px; z-index: 40;
+  display: flex; flex-direction: column; gap: 6px; align-items: center;
+  pointer-events: none;
+}
+.toast {
+  max-width: 520px; padding: 9px 14px; border-radius: 10px;
+  background: rgba(13, 17, 23, 0.95); border: 1px solid #30363d;
+  color: #e6edf3; font-size: 13px; font-weight: 700; line-height: 1.4;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  transition: opacity 0.5s ease, transform 0.5s ease;
+}
+.toast-info { border-color: #58a6ff; }
+.toast-build { border-color: #7ee787; }
+.toast-recruit { border-color: #f59e0b; }
+.toast-alert, .toast-enemy { border-color: #e5484d; color: #ffd7d5; }
+.toast-out { opacity: 0; transform: translateY(-6px); }
+
+/* Alerta en el HUD: colores segun el nivel. */
+#hud-alert.alert-mid { color: #f2cc60; border-color: #f2cc60; }
+#hud-alert.alert-high { color: #ff7b72; border-color: #ff7b72; }
+
+/* Barras de alerta por zona en el panel de enemigo. */
+.alert-row { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; font-size: 13px; color: #c9d1d9; }
+.alert-row.alert-mid { color: #f2cc60; }
+.alert-row.alert-high { color: #ff7b72; }
+.alert-bar { height: 10px; border-radius: 999px; background: #21262d; overflow: hidden; }
+.alert-fill { display: block; height: 100%; background: #7ee787; transition: width 0.3s ease; }
+.alert-fill-1 { background: #f2cc60; }
+.alert-fill-2 { background: #f0883e; }
+.alert-fill-3, .alert-fill-4, .alert-fill-5 { background: #e5484d; }
+
+/* Filas de observadores, espias y unidades enemigas. */
+.fog-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 4px; border-bottom: 1px solid #21262d; font-size: 13px; line-height: 1.5; color: #c9d1d9;
+}
+.fog-row button {
+  min-height: 40px; padding: 6px 12px; border: 1px solid #30363d; border-radius: 8px;
+  background: #161b22; color: #e6edf3; font-weight: 700; font-size: 13px; cursor: pointer;
+}
+.fog-row button:disabled { opacity: 0.4; cursor: default; }
+
+/* Estados de botones: seleccionado y deshabilitado, legibles. */
+#action-bar button:disabled { opacity: 0.4; }
+.panel-actions button:disabled { opacity: 0.4; cursor: default; }
+button:focus-visible { outline: 2px solid #f59e0b; outline-offset: 2px; }
 
 @media (min-width: 641px) {
   .game-panel { left: auto; right: 12px; top: 60px; bottom: 12px; width: 420px; border: 1px solid #30363d; border-radius: 12px; }

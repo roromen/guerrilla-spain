@@ -5,6 +5,8 @@
 // aqui para que la Fase 9 lo lea sin cambiar la UI.
 // ---------------------------------------------------------------------------
 
+import type { DifficultyId } from '../data/balance';
+
 export type GraphicsQuality = 'bajo' | 'medio' | 'alto';
 
 export interface GameSettings {
@@ -19,6 +21,10 @@ export interface GameSettings {
   quality: GraphicsQuality;
   /** Mostrar los textos de ayuda de los paneles. */
   showHelp: boolean;
+  /** Dificultad enemiga (Fase 7): facil, normal o dificil. */
+  difficulty: DifficultyId;
+  /** Niebla de guerra activa (Fase 6). Al quitarla se ve todo el mapa. */
+  fogEnabled: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -27,6 +33,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   language: 'es',
   quality: 'medio',
   showHelp: true,
+  difficulty: 'normal',
+  fogEnabled: true,
 };
 
 const KEY = 'guerrilla-spain-settings-v1';
@@ -47,6 +55,10 @@ export function loadSettings(): GameSettings {
       quality: ['bajo', 'medio', 'alto'].includes(parsed.quality as string)
         ? (parsed.quality as GraphicsQuality)
         : 'medio',
+      difficulty: ['facil', 'normal', 'dificil'].includes(parsed.difficulty as string)
+        ? (parsed.difficulty as DifficultyId)
+        : 'normal',
+      fogEnabled: parsed.fogEnabled !== false,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

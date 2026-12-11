@@ -310,11 +310,11 @@ export const BALANCE = {
   // con carteles y tiendas, y baja con acciones impopulares (Fase 7-8).
 
   zones: [
-    { id: 'sentmenat', name: 'Sentmenat', pos: [2.137, 41.61], support: 60 },
-    { id: 'castellar', name: 'Castellar del Vallès', pos: [2.09, 41.616], support: 55 },
-    { id: 'palau', name: 'Palau-solità i Plegamans', pos: [2.176, 41.586], support: 50 },
-    { id: 'sabadell', name: 'Sabadell', pos: [2.11, 41.547], support: 45 },
-    { id: 'terrassa', name: 'Terrassa', pos: [2.01, 41.564], support: 40 },
+    { id: 'sentmenat', name: 'Sentmenat', pos: [2.137, 41.61], support: 60, neighbors: ['castellar', 'palau', 'sabadell'] },
+    { id: 'castellar', name: 'Castellar del Vallès', pos: [2.09, 41.616], support: 55, neighbors: ['sentmenat', 'sabadell', 'terrassa'] },
+    { id: 'palau', name: 'Palau-solità i Plegamans', pos: [2.176, 41.586], support: 50, neighbors: ['sentmenat', 'sabadell'] },
+    { id: 'sabadell', name: 'Sabadell', pos: [2.11, 41.547], support: 45, neighbors: ['sentmenat', 'castellar', 'palau', 'terrassa'] },
+    { id: 'terrassa', name: 'Terrassa', pos: [2.01, 41.564], support: 40, neighbors: ['castellar', 'sabadell'] },
   ] as const,
 
   /** Subida de apoyo por dia de juego de cada prop operativo. */
@@ -323,7 +323,135 @@ export const BALANCE = {
     tienda: 1,
     estandarte: 0.2,
   } as const,
+
+  // --- Niebla de guerra (Fase 6) -------------------------------------------
+  // Vision en metros de juego. De noche (22:00-06:00) la vision se
+  // multiplica por nightFactor: se ve menos y moverse es mas discreto.
+  fog: {
+    /** Vision de una escuadra. */
+    squadVisionM: 450,
+    /** Vision de un observador desplegado. */
+    observerVisionM: 1500,
+    /** Vision de un checkpoint con dotacion. */
+    checkpointVisionM: 800,
+    /** Vision de un puesto de observacion operativo. */
+    observationVisionM: 1200,
+    /** Vision de un edificio propio (tienda, almacen, enfermeria). */
+    buildingVisionM: 300,
+    /** Factor de vision nocturna (0,6 = se ve un 40 % menos de noche). */
+    nightFactor: 0.6,
+    /** Hora de inicio y de fin de la noche (reloj de juego). */
+    nightStartHour: 22,
+    nightEndHour: 6,
+    /** Horas de juego tras las que un dato conocido pasa a "antiguo". */
+    staleAfterHours: 12,
+  } as const,
+
+  // --- Observadores (Fase 6) ------------------------------------------------
+  observer: {
+    /** Soldados que se sacan de una escuadra para formar el equipo. */
+    teamSize: 2,
+    /** Horas de juego para desplegarse en el punto. */
+    deployHours: 2,
+    /** Probabilidad por hora de juego de ser descubierto si una
+     *  patrulla enemiga pasa a menos de 600 m. */
+    discoveryRiskPerHour: 0.08,
+    /** Radio dentro del cual una patrulla enemiga puede descubrirlo. */
+    discoveryRadiusM: 600,
+  } as const,
+
+  // --- Espias (Fase 6) -------------------------------------------------------
+  spy: {
+    /** Horas de juego para infiltrarse en una ciudad. */
+    infiltrateHours: 12,
+    /** Probabilidad por hora de juego de ser descubierto durante la
+     *  infiltracion (si lo descubren, sube la alerta y se pierde). */
+    discoveryRiskPerHour: 0.05,
+    /** Alerta que sube si descubren a un espia. */
+    alertOnDiscovery: 1,
+    /** Alerta que sube si descubren a un observador. */
+    observerAlertOnDiscovery: 0.5,
+  } as const,
+
+  // --- Enemigo (Fase 7) ------------------------------------------------------
+  // Faccion configurable: por defecto "Policía". La alerta es un valor
+  // 0-5 por zona (float interno, nivel = suelo): sube con las acciones
+  // del jugador y baja despacio si no hace ruido; propaga parcialmente
+  // (40 %) a las zonas vecinas. Al inicio solo hay policia; el ejercito
+  // entra a partir del nivel 3.
+  enemy: {
+    factionName: 'Policía',
+    militaryFactionName: 'Fuerzas del Estado',
+    /** Vision de una patrulla enemiga (m). */
+    patrolVisionM: 350,
+    /** Vision nocturna enemiga (m). */
+    patrolVisionNightM: 200,
+    /** Velocidad de patrulla por carretera (km/h de juego). */
+    patrolSpeedKmh: 40,
+    /** Velocidad de reaccion (km/h de juego) al investigar o asaltar. */
+    reactionSpeedKmh: 60,
+    /** Bajada de alerta por hora de juego sin ruido. */
+    alertDecayPerHour: 0.05,
+    /** Fraccion de la subida de alerta que se propaga a cada vecina. */
+    alertPropagation: 0.4,
+    /** Nivel de alerta a partir del cual entra el ejercito. */
+    militaryUnlockLevel: 3,
+    /** Tamano de un refuerzo (soldados por unidad enemiga). */
+    reinforcementSize: 4,
+    /** Tamano de una unidad militar. */
+    militarySize: 6,
+    /** Subidas de alerta por cada accion del jugador. */
+    alertOn: {
+      checkpoint: 0.3,
+      cartel: 0.2,
+      estandarte: 0.1,
+      road: 0.1,
+      contact: 0.5,
+      spyDiscovered: 1,
+      observerDiscovered: 0.5,
+      propDestroyedByEnemy: 0.2,
+    },
+    /** Multiplicadores de dificultad: velocidad de reaccion y numero
+     *  de patrullas enemigas (el tamano de cada unidad no cambia). */
+    difficulty: {
+      facil: { speedFactor: 0.7, patrolFactor: 0.7, label: 'Fácil' },
+      normal: { speedFactor: 1, patrolFactor: 1, label: 'Normal' },
+      dificil: { speedFactor: 1.4, patrolFactor: 1.4, label: 'Difícil' },
+    },
+    /** Puestos de policia: base de las patrullas y de los refuerzos.
+     *  La comisaria de Sabadell es la base principal de la zona. */
+    stations: [
+      { id: 'com-sabadell', name: 'Comisaría de Sabadell', zoneId: 'sabadell', pos: [2.11, 41.547] },
+      { id: 'com-terrassa', name: 'Comisaría de Terrassa', zoneId: 'terrassa', pos: [2.01, 41.564] },
+      { id: 'com-sentmenat', name: 'Puesto de Sentmenat', zoneId: 'sentmenat', pos: [2.137, 41.609] },
+    ],
+    /** Rutas de patrulla: polilineas por carreteras reales de la zona
+     *  (puntos sobre calles reales de Sabadell, Terrassa y Sentmenat).
+     *  Las patrullas las recorren en bucle. */
+    patrolRoutes: [
+      {
+        id: 'pat-sabadell',
+        name: 'Patrulla Sabadell',
+        stationId: 'com-sabadell',
+        points: [[2.1, 41.545], [2.12, 41.55], [2.13, 41.555], [2.11, 41.56], [2.095, 41.55]],
+      },
+      {
+        id: 'pat-terrassa',
+        name: 'Patrulla Terrassa',
+        stationId: 'com-terrassa',
+        points: [[2.0, 41.56], [2.02, 41.565], [2.03, 41.56], [2.015, 41.555]],
+      },
+      {
+        id: 'pat-sentmenat',
+        name: 'Patrulla Sentmenat',
+        stationId: 'com-sentmenat',
+        points: [[2.13, 41.605], [2.145, 41.61], [2.14, 41.615], [2.125, 41.61]],
+      },
+    ],
+  } as const,
 } as const;
+
+export type DifficultyId = keyof typeof BALANCE.enemy.difficulty;
 
 export type SpeedMultiplier = (typeof BALANCE.speeds)[number];
 export type VehicleType = keyof typeof BALANCE.vehicles;

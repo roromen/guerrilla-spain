@@ -2,6 +2,25 @@ import { Map, NavigationControl, ScaleControl, setWorkerUrl } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import { createWorldLayer, SENTMENAT } from './three-layer';
+import {
+  datumAgeHours,
+  deployObserver,
+  infiltrateSpy,
+  isDatumStale,
+  isVisible,
+  recallObserver,
+  spyCoversZone,
+  visionSources,
+} from './sim/fog';
+import {
+  alertLabel,
+  alertLevel,
+  globalAlertLevel,
+  resolveAllPendingRoutes,
+  setEnemyRoute,
+  type EnemyUnit,
+} from './sim/enemy';
+import { BALANCE, type SpeedMultiplier } from './data/balance';
 // El worker de MapLibre NO se empaqueta dentro del bundle de Vite: por
 // defecto MapLibre lo busca en ./maplibre-gl-worker.mjs junto al modulo,
 // y en la build de produccion esa URL es ./assets/maplibre-gl-worker.mjs,
@@ -11,7 +30,6 @@ import { createWorldLayer, SENTMENAT } from './three-layer';
 // veia negro en la Fase 1. Con ?url Vite copia el worker a dist/ y
 // setWorkerUrl le dice a MapLibre donde esta de verdad.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import { BALANCE, type SpeedMultiplier } from './data/balance';
 import {
   advance,
   cancelRoute,
@@ -175,6 +193,18 @@ function addMapExtras(): void {
           () => state.vehicles,
           () => state.props,
           () => state.identity,
+          () => state.enemy.units,
+          // Niebla de guerra (Fase 6): el enemigo solo se dibuja si una
+          // de tus fuentes de vision lo ve; con la niebla desactivada en
+          // Configuracion se ve todo.
+          () =>
+            settings.fogEnabled
+              ? new Set(
+                  state.enemy.units
+                    .filter((u) => isVisible(state, u.pos))
+                    .map((u) => u.id),
+                )
+              : new Set(state.enemy.units.map((u) => u.id)),
         ),
       );
     }
@@ -191,6 +221,11 @@ function addMapExtras(): void {
     addPlayerRoadLayers();
   } catch (err) {
     console.error('[GUERRILLA SPAIN] No se pudo anadir las lineas de caminos propios:', err);
+  }
+  try {
+    addFogLayers();
+  } catch (err) {
+    console.error('[GUERRILLA SPAIN] No se pudo anadir la capa de niebla:', err);
   }
 }
 
@@ -393,6 +428,165 @@ function refreshRouteLines(): void {
           : [],
     });
   }
+}
+
+// --- Niebla de guerra (Fase 6): capa oscura con agujeros de vision ------
+// Un unico poligono que cubre todo el mapa visible, con un agujero circular
+// por cada fuente de vision (escuadras, observadores, checkpoints y
+// edificios propios, mas un circulo grande por cada ciudad con espia
+// informante). Los ultimos datos conocidos se marcan con un circulo
+// fantasma y su antiguedad. La capa se refresca 2 veces por segundo.
+const FOG_BBOX: LngLat[] = [
+  [1.4, 41.1],
+  [3.0, 41.1],
+  [3.0, 42.0],
+  [1.4, 42.0],
+  [1.4, 41.1],
+];
+
+function visionCircle(pos: LngLat, radiusM: number): LngLat[] {
+  const pts: LngLat[] = [];
+  const dLat = radiusM / 111_320;
+  const dLng = radiusM / (111_320 * Math.cos((pos[1] * Math.PI) / 180));
+  for (let i = 0; i <= 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    pts.push([pos[0] + Math.cos(a) * dLng, pos[1] + Math.sin(a) * dLat]);
+  }
+  return pts;
+}
+
+function addFogLayers(): void {
+  if (!map.getSource('fog-mask')) {
+    map.addSource('fog-mask', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+    map.addLayer({
+      id: 'fog-mask',
+      type: 'fill',
+      source: 'fog-mask',
+      paint: { 'fill-color': '#0d1117', 'fill-opacity': 0.55 },
+    });
+  }
+  if (!map.getSource('fog-ghosts')) {
+    map.addSource('fog-ghosts', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    });
+    map.addLayer({
+      id: 'fog-ghosts',
+      type: 'circle',
+      source: 'fog-ghosts',
+      paint: {
+        'circle-radius': 14,
+        'circle-color': '#8b949e',
+        'circle-opacity': 0.5,
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#e6edf3',
+      },
+    });
+    map.addLayer({
+      id: 'fog-ghosts-label',
+      type: 'symbol',
+      source: 'fog-ghosts',
+      layout: {
+        'text-field': ['get', 'label'],
+        'text-size': 11,
+        'text-offset': [0, 1.6],
+        'text-anchor': 'top',
+      },
+      paint: { 'text-color': '#e6edf3', 'text-halo-color': '#0d1117', 'text-halo-width': 2 },
+    });
+  }
+}
+
+function refreshFogOverlay(): void {
+  const mask = map.getSource('fog-mask') as
+    | { setData: (data: unknown) => void }
+    | undefined;
+  const ghosts = map.getSource('fog-ghosts') as
+    | { setData: (data: unknown) => void }
+    | undefined;
+  if (!mask || !ghosts) return;
+  if (!settings.fogEnabled) {
+    mask.setData({ type: 'FeatureCollection', features: [] });
+    ghosts.setData({ type: 'FeatureCollection', features: [] });
+    return;
+  }
+  const holes: LngLat[][] = visionSources(state).map((s) => visionCircle(s.pos, s.radiusM));
+  // Ciudad con espia informante: circulo grande que la desbloquea entera.
+  for (const spy of state.fog.spies) {
+    if (spy.status !== 'informante') continue;
+    const zone = state.zones.find((z) => z.id === spy.zoneId);
+    if (zone) holes.push(visionCircle(zone.pos, 4500));
+  }
+  mask.setData({
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'Polygon', coordinates: [FOG_BBOX, ...holes] },
+      },
+    ],
+  });
+  ghosts.setData({
+    type: 'FeatureCollection',
+    features: Object.values(state.fog.lastSeen).map((d) => ({
+      type: 'Feature' as const,
+      properties: {
+        label: `${d.label} · hace ${datumAgeHours(state, d).toFixed(0)} h${isDatumStale(state, d) ? ' (puede estar desfasado)' : ''}`,
+      },
+      geometry: { type: 'Point' as const, coordinates: d.pos },
+    })),
+  });
+}
+
+// --- Rutas enemigas por carretera (Fase 7) ----------------------------------
+// Cuando una unidad enemiga necesita desplazarse (investigar, asaltar,
+// volver a su base), la UI le calcula la ruta con OSRM; si OSRM falla, el
+// plan B local (linea recta). Un mapa de promesas en curso evita pedir la
+// misma ruta dos veces.
+const enemyRouteInflight = new Set<string>();
+function resolveEnemyRoutes(): void {
+  for (const unit of state.enemy.units) {
+    if (!unit.routePending || !unit.target) continue;
+    if (enemyRouteInflight.has(unit.id)) continue;
+    enemyRouteInflight.add(unit.id);
+    const target = unit.target;
+    getRoute(unit.pos, [], target, {
+      roadKmh: BALANCE.enemy.reactionSpeedKmh,
+      offRoadKmh: BALANCE.enemy.reactionSpeedKmh,
+    })
+      .then((legs) => setEnemyRoute(unit, legs))
+      .catch(() => {
+        // OSRM no respondio: plan B local para esa unidad.
+        resolveAllPendingRoutes(state);
+      })
+      .finally(() => enemyRouteInflight.delete(unit.id));
+  }
+}
+
+// --- Toasts de eventos (Fase 6: pulido) -------------------------------------
+// Los eventos que genera el motor (recluta listo, observador descubierto,
+// checkpoint terminado...) se muestran como avisos que desaparecen solos.
+function showToast(text: string, kind: 'info' | 'alert' | 'enemy' | 'recruit' | 'build'): void {
+  const box = document.getElementById('toasts');
+  if (!box) return;
+  const el = document.createElement('div');
+  el.className = `toast toast-${kind}`;
+  el.textContent = text;
+  box.appendChild(el);
+  window.setTimeout(() => el.classList.add('toast-out'), 4200);
+  window.setTimeout(() => el.remove(), 4800);
+  // No acumular mas de 4 avisos a la vez.
+  while (box.children.length > 4) box.firstElementChild?.remove();
+}
+
+function drainEvents(): void {
+  if (state.events.length === 0) return;
+  const pending = state.events.splice(0, state.events.length);
+  for (const ev of pending) showToast(ev.text, ev.kind);
 }
 
 // --- Caminos nuevos del jugador (Fase 4): linea en el mapa ----------------
@@ -1048,6 +1242,13 @@ function drawHudFlags(): void {
 function updateHud(): void {
   hudSupplies.textContent = `▣ ${Math.floor(totalSupplies(state))} suministros`;
   hudMorale.hidden = !state.moraleLow;
+  // Alerta enemiga (Fase 7): nivel global y etiqueta, con color segun
+  // el nivel para leerlo de un vistazo.
+  const hudAlert = $('hud-alert');
+  const level = globalAlertLevel(state);
+  hudAlert.textContent = `⚠ Alerta ${level} · ${alertLabel(level)}`;
+  hudAlert.classList.toggle('alert-high', level >= 3);
+  hudAlert.classList.toggle('alert-mid', level >= 1 && level < 3);
   drawHudFlags();
 }
 
@@ -1059,6 +1260,7 @@ function closeAllPanels(): void {
     'build-panel',
     'supplies-panel',
     'recruit-panel',
+    'enemy-panel',
     'settings-panel',
     'howto-panel',
   ]) {
@@ -1081,6 +1283,7 @@ function openPanel(id: string): void {
     if (id === 'build-panel') renderBuildPanel();
     if (id === 'supplies-panel') renderSuppliesPanel();
     if (id === 'recruit-panel') renderRecruitPanel();
+    if (id === 'enemy-panel') renderEnemyPanel();
     if (id === 'settings-panel') renderSettingsPanel();
   }
   syncActionBar();
@@ -1120,7 +1323,7 @@ $('btn-menu').addEventListener('click', showMenu);
 
 /** Vuelve a crear el estado inicial: nueva partida. */
 function resetGame(): void {
-  state = createInitialState();
+  state = createInitialState(settings.difficulty);
   selectedId = null;
   pendingWaypoints = [];
   pendingLegs = null;
@@ -1129,6 +1332,7 @@ function resetGame(): void {
   updatePanel();
   refreshRouteLines();
   refreshPlayerRoads();
+  refreshFogOverlay();
   updateHud();
 }
 
@@ -1139,6 +1343,8 @@ function renderSettingsPanel(): void {
   ($('set-volume-label') as HTMLElement).textContent = `${settings.volume} %`;
   ($('set-quality') as HTMLSelectElement).value = settings.quality;
   ($('set-help') as HTMLInputElement).checked = settings.showHelp;
+  ($('set-difficulty') as HTMLSelectElement).value = settings.difficulty;
+  ($('set-fog') as HTMLInputElement).checked = settings.fogEnabled;
   document.querySelectorAll('.panel-help').forEach((el) => {
     (el as HTMLElement).style.display = settings.showHelp ? '' : 'none';
   });
@@ -1148,16 +1354,21 @@ $('set-volume').addEventListener('input', () => {
     `${($('set-volume') as HTMLInputElement).value} %`;
 });
 $('set-save').addEventListener('click', () => {
+  const wasFog = settings.fogEnabled;
   settings = {
     defaultSpeed: Number(($('set-speed') as HTMLSelectElement).value) as GameSettings['defaultSpeed'],
     volume: Number(($('set-volume') as HTMLInputElement).value),
     language: 'es',
     quality: ($('set-quality') as HTMLSelectElement).value as GameSettings['quality'],
     showHelp: ($('set-help') as HTMLInputElement).checked,
+    difficulty: ($('set-difficulty') as HTMLSelectElement).value as GameSettings['difficulty'],
+    fogEnabled: ($('set-fog') as HTMLInputElement).checked,
   };
   saveSettings(settings);
+  if (wasFog !== settings.fogEnabled) refreshFogOverlay();
   renderSettingsPanel();
-  ($('settings-msg') as HTMLElement).textContent = 'Ajustes guardados.';
+  ($('settings-msg') as HTMLElement).textContent =
+    'Ajustes guardados. La dificultad se aplica al restablecer la partida.';
 });
 $('set-reset').addEventListener('click', () => {
   resetGame();
@@ -1535,11 +1746,194 @@ $('recruit-close').addEventListener('click', () => {
   ($('recruit-panel') as HTMLElement).hidden = true;
 });
 
+// --- Panel de enemigo, alerta y niebla de guerra (Fases 6 y 7) -------------
+function renderEnemyPanel(): void {
+  // Alerta global y por zona.
+  const global = globalAlertLevel(state);
+  const alertEl = $('enemy-alert');
+  alertEl.innerHTML = '';
+  const globalRow = document.createElement('div');
+  globalRow.className = `alert-row ${global >= 3 ? 'alert-high' : global >= 1 ? 'alert-mid' : ''}`;
+  globalRow.textContent = `⚠ Alerta global: nivel ${global} · ${alertLabel(global)}`;
+  alertEl.appendChild(globalRow);
+  for (const zone of state.zones) {
+    const lvl = alertLevel(state, zone.id);
+    const row = document.createElement('div');
+    row.className = 'alert-row';
+    row.innerHTML = '';
+    const bar = document.createElement('div');
+    bar.className = 'alert-bar';
+    const fill = document.createElement('div');
+    fill.className = `alert-fill alert-fill-${Math.round(lvl)}`;
+    fill.style.width = `${Math.round((lvl / 5) * 100)}%`;
+    bar.appendChild(fill);
+    const label = document.createElement('span');
+    label.textContent = `${zone.name}: ${lvl.toFixed(1)} · ${alertLabel(lvl)}${spyCoversZone(state, zone.id) ? ' · 🕵 espía infiltrado' : ''}`;
+    row.appendChild(label);
+    row.appendChild(bar);
+    alertEl.appendChild(row);
+  }
+
+  // Selectores: escuadra (para el observador) y ciudad (para el espia).
+  const squadSel = $('fog-squad') as HTMLSelectElement;
+  squadSel.innerHTML = '';
+  for (const squad of state.squads) {
+    const opt = document.createElement('option');
+    opt.value = squad.id;
+    opt.textContent = `${squad.name} (${squad.soldiers.length} soldados)`;
+    squadSel.appendChild(opt);
+  }
+  if (selectedId) squadSel.value = selectedId;
+  const zoneSel = $('fog-zone') as HTMLSelectElement;
+  zoneSel.innerHTML = '';
+  for (const zone of state.zones) {
+    const opt = document.createElement('option');
+    opt.value = zone.id;
+    const hasSpy = state.fog.spies.some((s) => s.zoneId === zone.id && s.status !== 'descubierto');
+    opt.textContent = hasSpy ? `${zone.name} (espía ya infiltrado)` : zone.name;
+    zoneSel.appendChild(opt);
+  }
+
+  // Listas de observadores y espias, con opcion de retirar.
+  const listsEl = $('fog-lists');
+  listsEl.innerHTML = '';
+  const obsTitle = document.createElement('div');
+  obsTitle.className = 'org-section';
+  obsTitle.innerHTML = '<strong>Observadores</strong>';
+  listsEl.appendChild(obsTitle);
+  if (state.fog.observers.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'panel-help';
+    p.textContent = 'Ningún observador desplegado.';
+    listsEl.appendChild(p);
+  }
+  for (const obs of state.fog.observers) {
+    const row = document.createElement('div');
+    row.className = 'fog-row';
+    const label = document.createElement('span');
+    label.textContent =
+      obs.status === 'desplegando'
+        ? `Desplegando… ${Math.max(0, obs.hoursLeft).toFixed(1)} h restantes`
+        : obs.status === 'activo'
+          ? `Activo · visión 1.500 m`
+          : `Descubierto (ya no da visión)`;
+    row.appendChild(label);
+    if (obs.status !== 'descubierto') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Retirar';
+      btn.addEventListener('click', () => {
+        const res = recallObserver(state, obs.id);
+        ($('fog-msg') as HTMLElement).textContent = res.ok
+          ? (res.info ?? 'Observador retirado.')
+          : (res.error ?? 'No se pudo retirar.');
+        renderEnemyPanel();
+        refreshFogOverlay();
+      });
+      row.appendChild(btn);
+    }
+    listsEl.appendChild(row);
+  }
+  const spyTitle = document.createElement('div');
+  spyTitle.className = 'org-section';
+  spyTitle.innerHTML = '<strong>Espías</strong>';
+  listsEl.appendChild(spyTitle);
+  if (state.fog.spies.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'panel-help';
+    p.textContent = 'Ningún espía infiltrado.';
+    listsEl.appendChild(p);
+  }
+  for (const spy of state.fog.spies) {
+    const zone = state.zones.find((z) => z.id === spy.zoneId);
+    const row = document.createElement('div');
+    row.className = 'fog-row';
+    row.textContent =
+      spy.status === 'infiltrando'
+        ? `Infiltrándose en ${zone?.name ?? spy.zoneId}… ${Math.max(0, spy.hoursLeft).toFixed(1)} h restantes`
+        : spy.status === 'informante'
+          ? `Informante en ${zone?.name ?? spy.zoneId}: la ciudad está desbloqueada`
+          : `Descubierto en ${zone?.name ?? spy.zoneId}`;
+    listsEl.appendChild(row);
+  }
+
+  // Unidades enemigas que ves ahora mismo.
+  const unitsEl = $('enemy-units');
+  unitsEl.innerHTML = '';
+  const visible = state.enemy.units.filter(
+    (u) => !settings.fogEnabled || isVisible(state, u.pos),
+  );
+  if (visible.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'panel-help';
+    p.textContent = settings.fogEnabled
+      ? 'No ves ninguna unidad enemiga: están fuera de tu visión.'
+      : 'No hay unidades enemigas en el mapa.';
+    unitsEl.appendChild(p);
+  }
+  for (const unit of visible) {
+    const row = document.createElement('div');
+    row.className = 'fog-row';
+    const stateLabel: Record<EnemyUnit['state'], string> = {
+      patrulla: 'Patrullando',
+      investiga: 'Investigando un contacto',
+      asalta: 'Asaltando un checkpoint',
+      vuelve: 'Volviendo a su base',
+      bloquea: 'Bloqueando un checkpoint',
+    };
+    row.textContent = `${unit.kind === 'militar' ? '🪖' : '👮'} ${unit.name} · ${unit.size} efectivos · ${stateLabel[unit.state]}`;
+    unitsEl.appendChild(row);
+  }
+
+  // Ultimos datos conocidos (pueden estar desfasados).
+  const ghostsEl = $('enemy-ghosts');
+  ghostsEl.innerHTML = '';
+  const ghosts = Object.values(state.fog.lastSeen);
+  if (ghosts.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'panel-help';
+    p.textContent = 'Aún no has visto ninguna unidad enemiga.';
+    ghostsEl.appendChild(p);
+  }
+  for (const datum of ghosts) {
+    const row = document.createElement('div');
+    row.className = 'fog-row';
+    row.textContent = `${datum.label} · visto hace ${datumAgeHours(state, datum).toFixed(0)} h${isDatumStale(state, datum) ? ' · puede estar desfasado' : ''}`;
+    ghostsEl.appendChild(row);
+  }
+}
+
+$('btn-deploy-observer').addEventListener('click', () => {
+  const squadId = ($('fog-squad') as HTMLSelectElement).value;
+  const squad = state.squads.find((s) => s.id === squadId);
+  if (!squad) return;
+  const res = deployObserver(state, squadId, squad.pos);
+  ($('fog-msg') as HTMLElement).textContent = res.ok
+    ? (res.info ?? 'Observador desplegado.')
+    : (res.error ?? 'No se pudo desplegar.');
+  renderEnemyPanel();
+  refreshFogOverlay();
+});
+
+$('btn-infiltrate-spy').addEventListener('click', () => {
+  const squadId = ($('fog-squad') as HTMLSelectElement).value;
+  const zoneId = ($('fog-zone') as HTMLSelectElement).value;
+  const res = infiltrateSpy(state, squadId, zoneId);
+  ($('fog-msg') as HTMLElement).textContent = res.ok
+    ? (res.info ?? 'Espía infiltrándose.')
+    : (res.error ?? 'No se pudo infiltrar.');
+  renderEnemyPanel();
+});
+
 // --- Barra de acciones ------------------------------------------------------
 $('btn-build').addEventListener('click', () => openPanel('build-panel'));
 $('btn-identity').addEventListener('click', () => openPanel('identity-panel'));
 $('btn-supplies').addEventListener('click', () => openPanel('supplies-panel'));
 $('btn-recruit').addEventListener('click', () => openPanel('recruit-panel'));
+$('btn-enemy').addEventListener('click', () => openPanel('enemy-panel'));
+$('enemy-close').addEventListener('click', () => {
+  ($('enemy-panel') as HTMLElement).hidden = true;
+});
 $('btn-resupply').addEventListener('click', () => {
   const squad = selectedSquad();
   if (!squad) return;
@@ -1560,6 +1954,8 @@ function frame(nowMs: number): void {
   lastFrameMs = nowMs;
   const gameSeconds = state.clock.gameSecondsForRealSeconds(dtRealS);
   if (gameSeconds > 0) advance(state, gameSeconds);
+  // Rutas enemigas por carretera (Fase 7): OSRM, con plan B si falla.
+  resolveEnemyRoutes();
   clockEl.textContent = state.clock.label;
   // La UI del panel y las lineas de ruta se refrescan 4 veces por segundo:
   // suficiente para ver moverse las unidades y el ETA sin repintar el DOM
@@ -1569,7 +1965,20 @@ function frame(nowMs: number): void {
     updatePanel();
     refreshRouteLines();
     refreshPlayerRoads();
+    refreshFogOverlay();
+    drainEvents();
     updateHud();
+    // Panel de enemigo abierto: refrescar sus datos en vivo, salvo que
+    // el usuario este tocando un control del panel (para no robarle la
+    // seleccion del desplegable).
+    const enemyPanelEl = document.getElementById('enemy-panel');
+    if (
+      enemyPanelEl &&
+      !enemyPanelEl.hidden &&
+      !(enemyPanelEl.contains(document.activeElement) && document.activeElement !== document.body)
+    ) {
+      renderEnemyPanel();
+    }
   }
   requestAnimationFrame(frame);
 }

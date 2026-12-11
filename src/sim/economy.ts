@@ -17,6 +17,7 @@ import { BALANCE, type VehicleType } from '../data/balance';
 import type { GameState, Vehicle } from './engine';
 import { haversineM, polylineLengthM, type LngLat } from './geo';
 import type { SoldierRole } from './engine';
+import { nearestZoneId, raiseAlert } from './enemy';
 
 export type EconomyResult = { ok: true; info?: string } | { ok: false; error: string };
 
@@ -75,6 +76,8 @@ export interface Zone {
   pos: LngLat;
   /** Apoyo popular 0-100 (0 hostil, 50 neutral, 100 favorable). */
   support: number;
+  /** Zonas vecinas (para propagar la alerta). */
+  neighbors: string[];
 }
 
 export interface RecruitJob {
@@ -434,6 +437,21 @@ export function economyStep(state: GameState, stepHours: number): void {
     if (prop.progress >= 1) {
       prop.progress = 1;
       prop.state = 'operativo';
+      state.events.push({
+        kind: 'build',
+        text: `${BALANCE.props[prop.type].label} terminado y operativo.`,
+      });
+      // La propaganda visible y los checkpoints suben la alerta: el
+      // enemigo se fija en lo que construyes (Fase 7).
+      const alertGain = BALANCE.enemy.alertOn[prop.type as keyof typeof BALANCE.enemy.alertOn];
+      if (alertGain) {
+        raiseAlert(
+          state,
+          nearestZoneId(state, prop.pos),
+          alertGain,
+          `${BALANCE.props[prop.type].label} construido`,
+        );
+      }
       // Un almacen nuevo es un almacen fisico mas, con su capacidad.
       if (prop.type === 'almacen') {
         state.warehouses.push({
@@ -455,6 +473,13 @@ export function economyStep(state: GameState, stepHours: number): void {
     if (road.progress >= 1) {
       road.progress = 1;
       road.state = 'operativo';
+      state.events.push({ kind: 'build', text: 'Camino propio terminado y operativo.' });
+      raiseAlert(
+        state,
+        nearestZoneId(state, road.points[0]),
+        BALANCE.enemy.alertOn.road,
+        'camino nuevo construido',
+      );
     }
   }
   // Reclutas.
@@ -463,7 +488,10 @@ export function economyStep(state: GameState, stepHours: number): void {
     // Tolerancia de 1e-9 h: sin ella, el residuo de coma flotante al
     // restar miles de pasos de 0,5 s dejaria al recluta "casi listo"
     // para siempre (mismo problema que el movimiento en engine.ts).
-    if (job.hoursLeft <= 1e-9) finishRecruit(state, job.id);
+    if (job.hoursLeft <= 1e-9) {
+      const res = finishRecruit(state, job.id);
+      if (res.ok) state.events.push({ kind: 'recruit', text: res.info ?? 'Recluta listo.' });
+    }
   }
   // Donaciones: apoyo de Sentmenat (zona inicial) por hora de juego.
   const home = state.zones.find((z) => z.id === 'sentmenat');

@@ -14,7 +14,7 @@
 // en `src/sim/org.ts` y operan sobre este mismo GameState.
 // ---------------------------------------------------------------------------
 
-import { BALANCE, type RankId, type VehicleType } from '../data/balance';
+import { BALANCE, type DifficultyId, type RankId, type VehicleType } from '../data/balance';
 import { GameClock } from './time';
 import {
   haversineM,
@@ -23,6 +23,14 @@ import {
 } from './geo';
 import type { RouteLeg } from './routing';
 import { defaultIdentity, type Identity } from './identity';
+import { createFogState, fogStep, isVisible, recordSeen, type FogState } from './fog';
+import {
+  createEnemyState,
+  enemyNear,
+  enemyStep,
+  raiseAlert,
+  type EnemyState,
+} from './enemy';
 import {
   chargeUpkeep,
   economyStep,
@@ -117,6 +125,11 @@ export interface GameState {
   /** true si no quedan suministros o no se pudo pagar el mantenimiento:
    *  la moral y la eficacia caen (el combate lo usara en la Fase 8). */
   moraleLow: boolean;
+  // --- Niebla de guerra y enemigo (Fases 6 y 7) ---------------------------
+  fog: FogState;
+  enemy: EnemyState;
+  /** Avisos pendientes para la UI (toasts): los consume main.ts. */
+  events: Array<{ kind: 'info' | 'alert' | 'enemy' | 'recruit' | 'build'; text: string }>;
 }
 
 function makeSoldier(
@@ -139,7 +152,7 @@ const SQUAD_COLORS = ['#f59e0b', '#2dd4bf', '#a78bfa', '#f472b6', '#84cc16'];
 /** Estado inicial: dos escuadras de la guerrilla en Sentmenat, dentro de
  *  un peloton, una brigada y un mando de zona; 1 coche y 1 furgoneta
  *  aparcados en Sentmenat, sin asignar. */
-export function createInitialState(): GameState {
+export function createInitialState(difficulty: DifficultyId = 'normal'): GameState {
   const alfaSoldiers: Array<{ role: SoldierRole; rank: Rank }> = [
     { role: 'fusilero', rank: 'sargento' },
     { role: 'fusilero', rank: 'cabo' },
@@ -231,9 +244,20 @@ export function createInitialState(): GameState {
     ],
     props: [],
     roads: [],
-    zones: BALANCE.zones.map((z) => ({ ...z, pos: [...z.pos] as LngLat })),
+    zones: BALANCE.zones.map((z) => ({
+      ...z,
+      pos: [...z.pos] as LngLat,
+      // `neighbors` viene como tupla readonly en balance: copiar a array
+      // mutable, que es lo que espera la interfaz Zone.
+      neighbors: [...z.neighbors],
+    })),
     recruitQueue: [],
     moraleLow: false,
+    // Fases 6 y 7: niebla de guerra y enemigo (3 patrullas de policia,
+    // alerta 0 en todas las zonas, dificultad elegida en Configuracion).
+    fog: createFogState(),
+    enemy: createEnemyState(difficulty, Math.floor(Math.random() * 1_000_000)),
+    events: [],
   };
 }
 
@@ -329,6 +353,37 @@ function stepSim(state: GameState, stepGameSeconds: number): void {
   state.clock.advance(stepGameSeconds);
   // Economia (Fases 4 y 5): construccion, reclutas, donaciones y apoyo.
   economyStep(state, stepGameSeconds / 3600);
+  // Niebla de guerra (Fase 6): despliegues, infiltraciones y descubrimientos.
+  const fogEvents = fogStep(
+    state,
+    stepGameSeconds / 3600,
+    (pos, radiusM) => enemyNear(state, pos, radiusM),
+  );
+  for (const ev of fogEvents) {
+    if (ev.kind === 'observer-ready' || ev.kind === 'spy-ready') {
+      state.events.push({ kind: 'info', text: ev.label });
+    } else if (ev.kind === 'observer-discovered') {
+      state.events.push({ kind: 'enemy', text: `⚠ ${ev.label}: la alerta sube.` });
+      raiseAlert(state, ev.zoneId ?? 'sentmenat', BALANCE.spy.observerAlertOnDiscovery, 'observador descubierto');
+    } else if (ev.kind === 'spy-discovered') {
+      state.events.push({ kind: 'enemy', text: `⚠ ${ev.label}: la alerta sube.` });
+      raiseAlert(state, ev.zoneId ?? 'sentmenat', BALANCE.spy.alertOnDiscovery, 'espía descubierto');
+    }
+  }
+  // Enemigo (Fase 7): patrullas, deteccion, reaccion y bajada de alerta.
+  enemyStep(state, stepGameSeconds / 3600);
+  // Ultimos datos conocidos: lo que tus unidades ven del enemigo queda
+  // registrado con su fecha (si lo vuelves a ver, se actualiza).
+  for (const unit of state.enemy.units) {
+    if (isVisible(state, unit.pos)) {
+      recordSeen(
+        state,
+        unit.id,
+        unit.kind === 'militar' ? 'Unidad militar' : 'Patrulla de policía',
+        unit.pos,
+      );
+    }
+  }
   // Mantenimiento diario: se cobra al cambiar de dia de juego.
   if (state.clock.day !== dayBefore) chargeUpkeep(state);
   for (const squad of state.squads) {
