@@ -887,10 +887,20 @@ requestAnimationFrame(frame);
 updatePanel();
 
 // --- PWA: service worker (solo en produccion) ------------------------------
+// Cuando un worker nuevo toma el control, recargar una vez: sin esto el
+// móvil seguiría corriendo el JS viejo hasta que el usuario recargara a mano
+// (eso pasó al pasar de Fase 2 a Fase 3).
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch((err) => {
       console.warn('[GUERRILLA SPAIN] No se pudo registrar el service worker:', err);
     });
+  });
+  let reloadedForNewWorker = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!reloadedForNewWorker) {
+      reloadedForNewWorker = true;
+      window.location.reload();
+    }
   });
 }
